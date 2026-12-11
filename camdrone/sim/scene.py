@@ -99,25 +99,32 @@ def choose_placement(geo: Geometry, scene, placement: str, seed: int, cfg: dict)
     h = sc["open_clearance_height"]
     ring, ring_yaw = geo.horizontal(np.column_stack([xy, floor_z + h]))
     hclear = ring.min(axis=1)
+    lat = cfg["lattice"]
+    r, eye = lat["dist_radius"]["medium"], lat["level_height"]["eye"]
+    th = np.radians(np.arange(0, 360, sc["orbit_check_step_deg"]))
+
+    def orbit_clearance(idx):
+        """Minimum drone clearance on the medium eye-level circle around each candidate."""
+        circle = np.concatenate([np.column_stack([xy[i, 0] + r * np.cos(th), xy[i, 1] + r * np.sin(th),
+                                                  np.full(len(th), floor_z[i] + eye)]) for i in idx])
+        return geo.clearance(circle).reshape(len(idx), len(th)).min(axis=1)
+
     if placement == "open":
         # largest horizontal clearance, read as "a full orbit at medium distance fits": among the candidates
         # with room for the medium circle, the one whose medium eye-level circle has the most drone clearance
-        lat = cfg["lattice"]
-        r, eye = lat["dist_radius"]["medium"], lat["level_height"]["eye"]
         room = np.nonzero(hclear >= r + cfg["affordance"]["min_clearance"])[0]
         if len(room) == 0:
             k = int(np.argmax(hclear))
         else:
-            th = np.radians(np.arange(0, 360, sc["orbit_check_step_deg"]))
-            circle = np.concatenate([np.column_stack([xy[i, 0] + r * np.cos(th), xy[i, 1] + r * np.sin(th),
-                                                      np.full(len(th), floor_z[i] + eye)]) for i in room])
-            orbit_clear = geo.clearance(circle).reshape(len(room), len(th)).min(axis=1)
-            k = int(room[np.argmax(orbit_clear)])
+            k = int(room[np.argmax(orbit_clearance(room))])
     elif placement == "near_wall":
         lo, hi = sc["near_wall_distance"]
         ok = np.nonzero((hclear >= lo) & (hclear <= hi))[0]
+        # a full orbit must not fit: something on the medium eye-level circle is closer than the drone clearance
+        if len(ok):
+            ok = ok[orbit_clearance(ok) < cfg["affordance"]["min_clearance"]]
         if len(ok) == 0:
-            raise RuntimeError(f"no candidate {lo}-{hi} m from a wall")
+            raise RuntimeError(f"no candidate {lo}-{hi} m from a wall with the medium orbit blocked")
         # the wall is on one side only: prefer the candidate most open elsewhere (median ray distance)
         openness = np.median(np.minimum(ring[ok], 10.0), axis=1)
         k = int(ok[np.argmax(openness)])
@@ -229,8 +236,8 @@ def choose_pad(geo: Geometry, grid: Grid, component: np.ndarray, world: World, p
     xy = grid.position(np.column_stack([ii, jj]))
     d = np.linalg.norm(xy - np.asarray(person_xy), axis=1)
     away = _min_distance(xy, _cells_xy(world, pid)) >= sc["pad_cell_distance"]
-    order = np.argsort(np.where((d >= sc["start_pad_min_distance"]) & away, d, np.inf))
-    order = [k for k in order if np.isfinite(d[k])][:400]
+    key = np.where((d >= sc["start_pad_min_distance"]) & away, d, np.inf)
+    order = [k for k in np.argsort(key) if np.isfinite(key[k])][:400]
     if not order:
         raise RuntimeError("no start pad candidate")
     cand = xy[order]

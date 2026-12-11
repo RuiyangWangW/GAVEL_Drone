@@ -1,7 +1,7 @@
 """Reference trajectories: one segment per primitive, sampled at the simulator's dt, computed before flight.
 
 Moves around a person interpolate in the person's cylindrical frame (r, az, h) with the minimum-jerk
-profile s(u) = 10u^3 - 15u^4 + 6u^5. NAVIGATETO and LAND follow shortest paths on the clearance grid.
+profile s(u) = 10u^3 - 15u^4 + 6u^5. NAVIGATETO and LAND follow shortest paths on the clearance grid at eye height.
 Each sample carries the drone position, its yaw, the camera's aim point and the camera's vertical fov.
 """
 from __future__ import annotations
@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import primitives as P
-from .world import INITIAL_STATE, View, World
+from .world import DISTS, INITIAL_STATE, LEVELS, SIDES, View, World, neighbours
 
 
 def min_jerk(u):
@@ -46,12 +46,16 @@ class Segment:
 
 
 class Builder:
-    def __init__(self, world: World, grid, cfg: dict, dt: float):
-        self.world, self.grid, self.cfg, self.dt = world, grid, cfg, dt
+    def __init__(self, world: World, grid, cfg: dict, dt: float, field):
+        """grid: the 2-D clearance grid at eye height (with the person's keep-out); field: the 3-D clearance
+        field of the world (sim/mppi.py ClearanceField), used to check moves off the eye-height grid."""
+        self.world, self.grid, self.cfg, self.dt, self.field = world, grid, cfg, dt, field
+        self.min_clearance = cfg["affordance"]["min_clearance"]
         self.tr = cfg["trajectories"]
         self.vfov0 = cfg["camera"]["vfov_deg"]
         self.pad = np.array(world.start_pad, float) + (0.0, 0.0, cfg["executor"]["rest_height"])
         self.eye = cfg["lattice"]["level_height"]["eye"]
+        self.eye_z = world.persons[next(iter(world.persons))].floor_z + self.eye
 
     # --- helpers ------------------------------------------------------------------------------------
     def _n(self, duration: float) -> int:
@@ -144,8 +148,9 @@ class Builder:
             i = j
         return np.array(out)
 
-    def along(self, xy: np.ndarray, z0: float, z1: float, speed: float):
-        """Minimum-jerk travel along a polyline, z changing linearly with distance; yaw along the path."""
+    def along(self, xy: np.ndarray, z: float, speed: float):
+        """Minimum-jerk travel along a polyline at height z. The yaw follows the heading of the path,
+        turning at the turn rate where the heading changes at a vertex."""
         seg = np.linalg.norm(np.diff(xy, axis=0), axis=1)
         cum = np.concatenate([[0.0], np.cumsum(seg)])
         length = float(cum[-1])
@@ -153,31 +158,153 @@ class Builder:
             return np.zeros((0, 3)), np.zeros(0)
         s = min_jerk(self._u(length / speed)) * length
         x, y = np.interp(s, cum, xy[:, 0]), np.interp(s, cum, xy[:, 1])
-        z = z0 + (z1 - z0) * s / length
         k = np.clip(np.searchsorted(cum, s, side="right") - 1, 0, len(seg) - 1)
         d = np.diff(xy, axis=0)[k]
-        return np.column_stack([x, y, z]), np.arctan2(d[:, 1], d[:, 0])
+        heading = np.unwrap(np.arctan2(d[:, 1], d[:, 0]))
+        yaw = heading.copy()
+        step = math.radians(self.tr["turn_rate_deg"]) * self.dt
+        for n in range(1, len(yaw)):
+            yaw[n] = yaw[n - 1] + np.clip(heading[n] - yaw[n - 1], -step, step)
+        return np.column_stack([x, y, np.full(len(s), z)]), yaw
 
-    def land(self, index: int, pos, yaw: float, aim, vfov: float, recording: bool, view0=None) -> Segment:
-        """Shortest grid path back above the pad at eye height, then straight down."""
-        first = next(iter(self.world.persons))
+    def straight(self, a, b, yaw: float, speed_h: float, speed_v: float):
+        """Minimum-jerk straight move from a to b holding the yaw."""
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        if np.linalg.norm(b - a) < 1e-3:
+            return np.zeros((0, 3)), np.zeros(0)
+        s = min_jerk(self._u(max(np.linalg.norm(b[:2] - a[:2]) / speed_h, abs(b[2] - a[2]) / speed_v)))
+        return a[None] + s[:, None] * (b - a)[None], np.full(len(s), yaw)
+
+    def segment_clear(self, a, b) -> bool:
+        """The straight segment a-b keeps the drone clearance in the 3-D field, or at least the clearance of
+        its ends where those are lower (a drone next to the floor or to whatever stopped it)."""
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        n = max(2, int(np.linalg.norm(b - a) / 0.05) + 1)
+        c = self.field.query(a + np.linspace(0, 1, n)[:, None] * (b - a))
+        return bool(c.min() >= min(self.min_clearance, c[0], c[-1]) - self.tr["clearance_tolerance"])
+
+    def connect(self, p):
+        """For a drone off the lattice (emergency landing): the eye-height point over a free grid node within
+        connect_radius of p, nearest to p and joined to it by a clear straight segment."""
+        p = np.asarray(p, float)
+        ii, jj = np.nonzero(self.grid.free)
+        xy = self.grid.position(np.column_stack([ii, jj]))
+        near = np.linalg.norm(xy - p[:2], axis=1) <= self.tr["connect_radius"]
+        cand = np.column_stack([xy[near], np.full(int(near.sum()), self.eye_z)])
+        for q in cand[np.argsort(np.linalg.norm(cand - p, axis=1))]:
+            if self.segment_clear(p, q):
+                return q
+        raise RuntimeError(f"no clear connection from {np.round(p, 2)} to the eye-height grid")
+
+    def lattice_route(self, pid: str, view: View) -> list[View]:
+        """The shortest chain of clear lattice moves (verified segments) from `view` to a free eye-level cell
+        of person pid: [view, ..., eye cell]. A cell the plan reached by lattice moves always has one,
+        because it got there from an eye-level cell through clear pairs, which are clear both ways."""
+        import heapq
+        pos = lambda v: np.array(self.world.cell_position(pid, v))
+        best, prev, heap, n = {view: 0.0}, {}, [(0.0, 0, view)], 1
+        while heap:
+            d, _, v = heapq.heappop(heap)
+            if d > best[v]:
+                continue
+            if v.level == "eye":
+                route = [v]
+                while route[-1] in prev:
+                    route.append(prev[route[-1]])
+                return route[::-1]
+            for u in neighbours(v):
+                if self.world.is_free(pid, u) and self.world.is_clear(pid, v, u):
+                    nd = d + float(np.linalg.norm(pos(u) - pos(v)))
+                    if nd < best.get(u, float("inf")):
+                        best[u], prev[u] = nd, v
+                        heapq.heappush(heap, (nd, n, u)); n += 1
+        raise RuntimeError(f"no clear lattice route from {view} to eye level for {pid}")
+
+    def route_moves(self, pid: str, route: list[View]):
+        """The lattice moves along a route of adjacent views, as (positions, yaws) parts."""
+        parts = []
+        for a, b in zip(route, route[1:]):
+            if a.side != b.side:
+                name = "ARCRIGHT" if SIDES[(SIDES.index(a.side) + 1) % 4] == b.side else "ARCLEFT"
+            elif a.dist != b.dist:
+                name = "PUSHIN" if DISTS.index(b.dist) < DISTS.index(a.dist) else "PULLOUT"
+            else:
+                name = "RISE" if LEVELS.index(b.level) > LEVELS.index(a.level) else "LOWER"
+            pos, yaw, _, _, _ = self.move(name, pid, a, b)
+            parts.append((pos, yaw))
+        return parts
+
+    def travel(self, pos, yaw: float, goal, speed: float):
+        """Shortest grid path at eye height (the height the grid was computed at) between two eye-height
+        points: turn to the path, follow it. Returns the parts and the final yaw."""
+        p_path, y_path = self.along(self.grid_path(np.asarray(pos)[:2], np.asarray(goal)[:2]), self.eye_z, speed)
+        if not len(y_path):
+            return [], yaw
+        return [self.turn(pos, yaw, float(y_path[0])), (p_path, y_path)], float(y_path[-1])
+
+    def to_eye(self, pid: str, view: View, pos, yaw: float):
+        """From a cell off eye level to an eye-height point of the grid: the lattice route when there is one,
+        otherwise a clear straight segment to a nearby free grid node. Returns (parts, eye point)."""
+        try:
+            route = self.lattice_route(pid, view)
+        except RuntimeError:
+            q = self.connect(pos)
+            return [self.straight(pos, q, yaw, self.tr["navigate_speed"], self.tr["vertical_speed"])], q
+        return self.route_moves(pid, route), np.array(self.world.cell_position(pid, route[-1]), float)
+
+    def navigate(self, pid_from: str | None, view_from: View | None, pos, yaw: float, pid: str, home: View):
+        """NAVIGATETO: to eye level where the drone is off it, the grid path at eye height, then to the home
+        cell where it is off eye level (the same way in reverse), then the turn to face pid."""
+        parts = []
+        if view_from is not None and view_from.level != "eye":
+            parts, pos = self.to_eye(pid_from, view_from, pos, yaw)
+            yaw = float(parts[-1][1][-1])
+        goal = np.array(self.world.cell_position(pid, home), float)
+        back, entry = None, goal
+        if home.level != "eye":
+            try:
+                back = self.lattice_route(pid, home)[::-1]          # eye-level cell -> ... -> home
+                entry = np.array(self.world.cell_position(pid, back[0]), float)
+            except RuntimeError:
+                entry = self.connect(goal)
+        legs, yaw = self.travel(pos, yaw, entry, self.tr["navigate_speed"])
+        parts += legs
+        if back is not None:
+            moves = self.route_moves(pid, back)
+            parts += [self.turn(entry, yaw, float(moves[0][1][0]))] + moves
+            yaw = float(moves[-1][1][-1])
+        elif home.level != "eye":
+            parts.append(self.straight(entry, goal, yaw, self.tr["navigate_speed"], self.tr["vertical_speed"]))
+        parts.append(self.turn(goal, yaw, float(self.face_yaw(pid, goal[None])[0])))
+        return parts
+
+    def land(self, index: int, pos, yaw: float, aim, vfov: float, recording: bool, view0=None, pid=None) -> Segment:
+        """Shortest grid path back above the pad at eye height, then straight down. From a lattice cell off
+        eye level the drone first takes lattice moves to eye level. Off the lattice (emergency landing, no
+        view0) it moves straight over the pad at its height when near the pad and the move is clear, and
+        otherwise joins the eye-height grid through a clear straight segment."""
         pos = np.asarray(pos, float)
-        above = np.array([self.pad[0], self.pad[1], self.world.persons[first].floor_z + self.eye])
-        xy = self.grid_path(pos[:2], above[:2])
-        p_path, y_path = self.along(xy, pos[2], above[2], self.tr["land_horizontal_speed"])
-        parts_p, parts_y = [], []
-        if len(y_path):
-            tp, ty = self.turn(pos, yaw, float(y_path[0]))
-            parts_p += [tp, p_path]; parts_y += [ty, y_path]
-            y_last = float(y_path[-1])
+        tr = self.tr
+        over = np.array([self.pad[0], self.pad[1], self.eye_z])
+        parts = []
+        if view0 is None:
+            low = np.array([self.pad[0], self.pad[1], min(pos[2], self.eye_z)])
+            if np.linalg.norm(self.pad[:2] - pos[:2]) <= tr["connect_radius"] and self.segment_clear(pos, low):
+                parts.append(self.straight(pos, low, yaw, tr["land_horizontal_speed"], tr["vertical_speed"]))
+                over = low
+            else:
+                q = self.connect(pos)
+                parts.append(self.straight(pos, q, yaw, tr["land_horizontal_speed"], tr["vertical_speed"]))
+                legs, yaw = self.travel(q, yaw, over, tr["land_horizontal_speed"])
+                parts += legs
         else:
-            y_last = yaw
-            if abs(pos[2] - above[2]) > 1e-3:   # already above the pad: only the height changes
-                s = min_jerk(self._u(abs(above[2] - pos[2]) / self.tr["vertical_speed"]))
-                parts_p.append(pos[None] + s[:, None] * (above - pos)[None]); parts_y.append(np.full(len(s), yaw))
-        s = min_jerk(self._u((above[2] - self.pad[2]) / self.tr["land_vertical_speed"]))
-        parts_p.append(above[None] + s[:, None] * (self.pad - above)[None]); parts_y.append(np.full(len(s), y_last))
-        p, y = np.concatenate(parts_p), np.concatenate(parts_y)
+            if view0.level != "eye":
+                parts, pos = self.to_eye(pid, view0, pos, yaw)
+                yaw = float(parts[-1][1][-1])
+            legs, yaw = self.travel(pos, yaw, over, tr["land_horizontal_speed"])
+            parts += legs
+        parts.append(self.straight(over, self.pad, yaw, tr["land_horizontal_speed"], tr["land_vertical_speed"]))
+        p, y = _join(parts, pos, yaw)
         return Segment(index, "LAND", None, p, y, np.repeat(np.asarray(aim, float)[None], len(p), 0),
                        np.full(len(p), vfov), recording, view0, None)
 
@@ -200,32 +327,21 @@ class Builder:
                 seg = Segment(i, name, None, pos[None], np.array([yaw]), aim[None], np.array([vfov]), state.recording,
                               view0, view1, settle=False)
             elif name == "TAKEOFF":
-                z1 = self.world.persons[first].floor_z + self.eye
+                z1 = self.eye_z
                 s = min_jerk(self._u((z1 - pos[2]) / self.tr["takeoff_speed"]))
                 p = np.column_stack([np.full(len(s), pos[0]), np.full(len(s), pos[1]), pos[2] + (z1 - pos[2]) * s])
                 seg = Segment(i, name, None, p, np.full(len(s), yaw), np.repeat(aim[None], len(s), 0),
                               np.full(len(s), vfov), state.recording, view0, view1)
             elif name == "NAVIGATETO":
                 goal = np.array(self.world.cell_position(pid, view1), float)
-                xy = self.grid_path(pos[:2], goal[:2])
-                p_path, y_path = self.along(xy, pos[2], goal[2], self.tr["navigate_speed"])
-                parts_p, parts_y = [], []
-                if len(y_path):
-                    tp, ty = self.turn(pos, yaw, float(y_path[0]))
-                    parts_p += [tp, p_path]; parts_y += [ty, y_path]
-                    yaw_end = float(y_path[-1])
-                else:
-                    yaw_end = yaw
-                tp, ty = self.turn(goal, yaw_end, float(self.face_yaw(pid, goal[None])[0]))
-                parts_p.append(tp); parts_y.append(ty)
-                p, y = np.concatenate(parts_p) if sum(len(a) for a in parts_p) else goal[None], \
-                    np.concatenate(parts_y) if sum(len(a) for a in parts_y) else np.array([yaw])
-                p[-1] = goal
+                pid0 = before.facing[0] if before.facing else None
+                p, y = _join(self.navigate(pid0, view0, pos, yaw, pid, view1), goal, yaw)
                 new_aim = self.aim(pid, view1.dist)
                 seg = Segment(i, name, pid, p, y, np.repeat(new_aim[None], len(p), 0), np.full(len(p), vfov),
                               state.recording, view0, view1)
             elif name == "LAND":
-                seg = self.land(i, pos, yaw, aim, vfov, state.recording, view0)
+                seg = self.land(i, pos, yaw, aim, vfov, state.recording, view0,
+                                before.facing[0] if before.facing else None)
             elif name == "TAKEPHOTO":
                 p, y, a, vf = self.hover(pos, yaw, aim, self.cfg["executor"]["photo_settle"])
                 seg = Segment(i, name, pid, p, y, a, vf, state.recording, view0, view1, shot="photo")
@@ -253,6 +369,14 @@ class Builder:
                                             state.recording, view1, view1, settle=False))
                 vfov, aim = self.vfov0, self.aim(pid, view1.dist)
         return segments
+
+
+def _join(parts, pos, yaw):
+    """Concatenate (positions, yaws) parts; a single sample at pos when every part is empty."""
+    parts = [(p, y) for p, y in parts if len(y)]
+    if not parts:
+        return np.asarray(pos, float)[None], np.array([yaw])
+    return np.concatenate([p for p, _ in parts]), np.concatenate([y for _, y in parts])
 
 
 def cell_end_position(world: World, seg: Segment) -> np.ndarray | None:

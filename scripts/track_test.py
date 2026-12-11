@@ -40,7 +40,9 @@ class Harness:
         grid = Grid.load(self.world_dir / "grid.npz", cfg["affordance"]["min_clearance"])
         for p in world.persons.values():
             grid.keep_out(p.position, cfg["monitor"]["min_person_distance"] + cfg["executor"]["path_person_margin"])
-        self.builder = Builder(world, grid, cfg, self.dt)
+        from camdrone.sim.mppi import ensure_field
+        self.field = ensure_field(world, self.world_dir, cfg)
+        self.builder = Builder(world, grid, cfg, self.dt, self.field)
 
     def fly(self, steps, controller):
         segs = self.builder.build(steps)

@@ -17,7 +17,8 @@ LAGS = 3
 
 
 class ClearanceField:
-    """Clearance (distance to the nearest surface) on a regular 3-D grid; +inf outside the grid."""
+    """Clearance (distance to the nearest surface) on a regular 3-D grid. The grid starts at the floor:
+    below it the clearance is 0; beside or above the grid it is +inf."""
 
     def __init__(self, origin, resolution, values):
         self.origin = np.asarray(origin, np.float64)
@@ -45,6 +46,7 @@ class ClearanceField:
                         wz = fr[:, 2] if dz else 1 - fr[:, 2]
                         acc += wx * wy * wz * v[i[:, 0] + dx, i[:, 1] + dy, i[:, 2] + dz]
             out[inside] = acc
+        out[q[:, 2] < 0] = 0.0
         return out.reshape(shp)
 
     def save(self, path):
@@ -101,8 +103,8 @@ class MPPIController:
         self.C = np.array([coef["horizontal"]["c"], coef["horizontal"]["c"], coef["vertical"]["c"]])
         # the closed loop lags a constant-velocity setpoint by (1 - sum a) / sum b seconds: the nominal
         # setpoint sequence is the reference led by that time
-        self.lead = (1.0 - self.A.sum(0)) / self.B.sum(0) * self.dt
-        self.field = ensure_field(executor.world, executor.world_dir, cfg)
+        self.lead = (1.0 - self.A.sum(0)) / self.B.sum(0)
+        self.field = executor.field
         self.persons = np.array([p.position for p in executor.world.persons.values()], np.float64)
         self.rng = np.random.default_rng(0)
         self.stats = {"updates": 0, "min_predicted_clearance": float("inf")}
@@ -138,7 +140,8 @@ class MPPIController:
 
     def _reference(self, seg, j):
         n = self.H * self.every
-        idx = np.minimum(np.arange(j + 1, j + 1 + n), len(seg.pos) - 1)
+        # R[k] is the reference for the position after step j + k, which is what P[:, k] of a rollout predicts
+        idx = np.minimum(np.arange(j, j + n), len(seg.pos) - 1)
         R = seg.pos[idx].astype(np.float64)
         RV = np.gradient(R, self.dt, axis=0) if n > 1 else np.zeros_like(R)
         return R, RV
@@ -183,8 +186,9 @@ class MPPIController:
         sub = P[:, ::self.every]
         clear = self.field.query(sub)
         # only clearance lost relative to the reference counts: the reference is verified clear, and take-off
-        # and landing start and end on the floor
-        floor = np.minimum(m["obstacle_margin"], self.field.query(R[::self.every]))
+        # and landing start and end on the floor. The dead band absorbs RAPTOR's steady-state offset (about 2 cm
+        # below the setpoint), which would otherwise read as clearance lost to the floor on the pad.
+        floor = np.minimum(m["obstacle_margin"], self.field.query(R[::self.every]) - m["obstacle_deadband"])
         cost += m["w_obstacle"] * (np.maximum(0.0, floor[None] - clear) ** 2).mean(1)
         for c in self.persons:
             d = np.hypot(sub[..., 0] - c[0], sub[..., 1] - c[1])

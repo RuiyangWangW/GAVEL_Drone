@@ -158,17 +158,14 @@ class Grid:
                     queue.append((a, b))
         return comp
 
-    def nearest_free(self, xy, reach: int = 2):
-        """The free node nearest a point, within `reach` nodes of the nearest node; None if there is none."""
-        i0, j0 = (int(v) for v in self.index(xy))
-        best, best_d = None, float("inf")
-        for i in range(max(0, i0 - reach), min(self.shape[0], i0 + reach + 1)):
-            for j in range(max(0, j0 - reach), min(self.shape[1], j0 + reach + 1)):
-                if self.free[i, j]:
-                    d = float(np.linalg.norm(self.position((i, j)) - np.asarray(xy, float)[:2]))
-                    if d < best_d:
-                        best, best_d = (i, j), d
-        return best
+    def nearest_free(self, xy):
+        """The free node nearest a point; None if no node is free."""
+        ii, jj = np.nonzero(self.free)
+        if not len(ii):
+            return None
+        d = np.linalg.norm(self.position(np.column_stack([ii, jj])) - np.asarray(xy, np.float64)[:2], axis=1)
+        k = int(np.argmin(d))
+        return int(ii[k]), int(jj[k])
 
     def keep_out(self, centre_xy, radius: float):
         """Mark the nodes within `radius` of a point as not free (the person's keep-out disc)."""

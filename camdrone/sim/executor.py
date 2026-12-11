@@ -17,6 +17,7 @@ import numpy as np
 from ..trajectories import Builder, Segment
 from ..world import World
 from .affordance import Grid
+from .mppi import ensure_field
 from .scene import add_person, load_house
 
 MISS = 0xFFFFFFFF
@@ -186,7 +187,8 @@ class Executor:
         for p in world.persons.values():
             grid.keep_out(p.position, mon["min_person_distance"] + ex["path_person_margin"])
         self.grid = grid
-        self.builder = Builder(world, grid, cfg, self.dt)
+        self.field = ensure_field(world, self.world_dir, cfg)
+        self.builder = Builder(world, grid, cfg, self.dt, self.field)
         key = (world.scene, world.placement, world.seed)
         if key not in _CHECK_RENDERERS:     # one per world for the life of the process (a suite reuses them)
             _CHECK_RENDERERS[key] = CheckRenderer(world, cfg)
@@ -295,6 +297,7 @@ class Executor:
     def _fly(self, rec: SegmentRecord, seg: Segment):
         for j in range(len(seg.pos)):
             self._step(rec, seg, j)
+        rec.end_position = self.p.round(4).tolist()     # where the primitive ended, before the settle
         if seg.settle:
             ex = self.cfg["executor"]
             need = int(round(ex["settle_time"] / self.dt))
@@ -325,9 +328,10 @@ class Executor:
                 self._finish(rec, seg)
         except Abort as abort:
             self.flight.aborted = abort.args[0]
-            self._finish(rec, seg)
+            rec.frame_end, rec.step_end, rec.end_position = self.frame_index, self.steps, self.p.round(4).tolist()
             self._emergency_land(seg)
-        self.close()
+        finally:
+            self.close()
         self.flight.duration = self.steps * self.dt
         e = np.asarray(self.errors) if self.errors else np.zeros(1)
         self.flight.max_tracking_error = float(e.max())
@@ -337,7 +341,6 @@ class Executor:
     def _finish(self, rec: SegmentRecord, seg: Segment):
         rec.frame_end = self.frame_index
         rec.step_end = self.steps
-        rec.end_position = self.p.round(4).tolist()
         cam = self._camera(seg.aim[-1])
         if seg.primitive == "TAKEPHOTO":
             rec.photo_check = self.check.render(cam, seg.aim[-1], seg.vfov[-1])
@@ -354,11 +357,15 @@ class Executor:
         """Stop the plan, hover, land."""
         self.landing = True
         p0, yaw = self.p.copy(), float(math.atan2(2 * (self.q[0] * self.q[3]), 1 - 2 * self.q[3] ** 2))
-        hold = self.builder.hover(p0, yaw, seg.aim[-1], self.cfg["executor"]["settle_timeout"] / 5)
+        hold = self.builder.hover(p0, yaw, seg.aim[-1], self.cfg["executor"]["emergency_hover"])
         hover = Segment(-1, "HOVER", None, hold[0], hold[1], hold[2], np.full(len(hold[0]), self.cfg["camera"]["vfov_deg"]),
                         False, settle=False)
-        land = self.builder.land(-1, p0, yaw, seg.aim[-1], self.cfg["camera"]["vfov_deg"], False)
-        for s in (hover, land):
+        legs = [hover]
+        try:
+            legs.append(self.builder.land(-1, p0, yaw, seg.aim[-1], self.cfg["camera"]["vfov_deg"], False))
+        except RuntimeError as e:      # no clear way down from here: hover only, and say so
+            self.flight.aborted["landing"] = str(e)
+        for s in legs:
             rec = SegmentRecord(len(self.flight.segments), -1, s.primitive, None, None, None, None,
                                 frame_start=self.frame_index + 1, step_start=self.steps)
             self.flight.segments.append(rec)

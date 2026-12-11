@@ -96,18 +96,17 @@ def fit(dt, sp, pos, vel, clip):
     return models
 
 
-def free_run(model, p0, vhist, ehist_sp, clip, dt):
-    """Simulate one axis from p0 with velocity history and a setpoint sequence."""
+def free_run(model, p0, vhist, ehist, setpoints, clip, dt):
+    """Simulate one axis from p0 with the measured velocity and error histories (most recent first, as the
+    MPPI controller keeps them) and a setpoint sequence."""
     a, b, c = np.array(model["a"]), np.array(model["b"]), model["c"]
     p = p0
-    vh = list(vhist)            # most recent first
-    eh = []
+    vh = list(vhist)
+    eh = list(ehist)            # the LAGS - 1 errors before the start
     out = []
-    for s in ehist_sp:
+    for s in setpoints:
         e = np.clip(s - p, -clip, clip)
         eh = [e] + eh[:LAGS - 1]
-        while len(eh) < LAGS:
-            eh.append(e)
         v_next = float(a @ np.array(vh[:LAGS]) + b @ np.array(eh) + c)
         p = p + 0.5 * (vh[0] + v_next) * dt
         vh = [v_next] + vh[:LAGS - 1]
@@ -124,7 +123,8 @@ def validate(models, dt, sp, pos, vel, clip, horizon_s):
         for name, axes in (("horizontal", [0, 1]), ("vertical", [2])):
             for ax in axes:
                 vh = [vel[t0 - i, ax] for i in range(LAGS)]
-                pred = free_run(models[name], pos[t0, ax], vh, sp[t0:t0 + H, ax], clip, dt)
+                eh = [np.clip(sp[t0 - i, ax] - pos[t0 - i, ax], -clip, clip) for i in range(1, LAGS)]
+                pred = free_run(models[name], pos[t0, ax], vh, eh, sp[t0:t0 + H, ax], clip, dt)
                 errs.append(np.abs(pred - pos[t0 + 1:t0 + H + 1, ax]).max())
     errs = np.array(errs)
     return {"max_abs_error_over_horizon_m": {"median": float(np.median(errs)), "p95": float(np.percentile(errs, 95)),

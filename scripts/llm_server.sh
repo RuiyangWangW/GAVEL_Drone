@@ -2,6 +2,7 @@
 # Start, stop or query the local Qwen3.8-27B server (vLLM, OpenAI-compatible) that camdrone plans with.
 #
 #   scripts/llm_server.sh start    # launch under setsid, wait until /v1/models answers
+#                                  # (exit 0: launched; exit 10: already up or already starting, not launched)
 #   scripts/llm_server.sh stop     # SIGTERM to exactly the process group we started, then nvidia-smi
 #   scripts/llm_server.sh status
 #
@@ -26,9 +27,11 @@ log() { echo "$(date '+%F %T') [llm] $*"; }
 up() { curl -sf -o /dev/null -m 5 "http://127.0.0.1:$PORT/v1/models"; }
 
 start() {
-  if up; then log "port $PORT already answers"; return 0; fi
+  if up; then log "port $PORT already answers"; return 10; fi
+  local launched=0
   if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
     log "our server (pid $(cat "$PIDFILE")) is alive but not answering yet"
+    launched=10
   else
     mkdir -p "$LOGDIR"
     local logfile="$LOGDIR/vllm_$(date +%m%d_%H%M%S).log"
@@ -61,6 +64,7 @@ start() {
     sleep 10; t=$((t + 10))
   done
   log "ready after ~${t}s"
+  return $launched
 }
 
 stop() {

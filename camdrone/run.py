@@ -3,8 +3,8 @@
     python -m camdrone.run --instruction "Record a video orbiting me, then take a full-body photo." \
         --scene ProcTHOR-Train-72 --placement open --seed 0 [--planner llm|mock] [--mode dynamic|kinematic] [--save-video]
 
-Writes outputs/<run_id>/result.json and llm_log.jsonl; with --save-video also onboard.mp4,
-third_person.mp4 and instruction.txt.
+Writes outputs/<run_id>/result.json (the extracted goal included) and llm_log.jsonl; with --save-video also
+onboard.mp4, third_person.mp4 and instruction.txt.
 """
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from .config import DEFAULT, REPO, load_config
 from .goal import extract, goals_to_dict
 from .llm import LLM, ensure_server, stop_server
 from .planner import LLMPlanner, MockPlanner, plan_task
+from .world import GoalFact
 
 
 def versions() -> dict:
@@ -53,13 +54,13 @@ def make_controller(executor):
 
 def run(instruction: str, scene: str, placement: str, seed: int, planner: str = "llm", mode: str = "dynamic",
         save_video: bool = False, run_id: str | None = None, cfg: dict | None = None, llm: LLM | None = None,
-        out_root: Path | None = None) -> dict:
+        out_root: Path | None = None, expected_goals: list | None = None) -> dict:
     from .sim.scene import ensure_world
     cfg = cfg or load_config(DEFAULT)
     out = (out_root or REPO / "outputs") / (run_id or default_run_id(instruction, scene, placement, seed))
     out.mkdir(parents=True, exist_ok=True)
     log_path = out / "llm_log.jsonl"
-    log_path.touch()
+    log_path.write_text("")
     t0 = time.time()
     world, wdir = ensure_world(scene, placement, seed, cfg)
     persons = list(world.persons)
@@ -82,6 +83,11 @@ def run(instruction: str, scene: str, placement: str, seed: int, planner: str = 
     result["goal_extraction"] = goal_record
     reachable, bfs_plan = feasibility.search(world, goals)
     result["feasibility"] = {"reachable": reachable, "shortest_plan": bfs_plan}
+    if expected_goals is not None:     # the suite's goal for this instruction: was it extracted, is it reachable
+        expected = [GoalFact.make(persons[0], g["shot"], g.get("view")) for g in expected_goals]
+        result["goal_expected"] = goals_to_dict(expected)["goals"]
+        result["goal_match"] = set(goals) == set(expected)      # a goal is a set of captured facts
+        result["feasibility_expected"] = {"reachable": feasibility.search(world, expected)[0]}
     outcome = plan_task(instruction, goals, world, proposer, max_calls=pc["max_llm_calls"], max_fixes=pc["max_model_fixes"])
     result.update({"plan_raw": outcome.plan_raw, "plan_verified": outcome.plan_verified, "repairs": outcome.repairs,
                    "llm_calls": outcome.llm_calls, "first_plan_valid": outcome.first_plan_valid,
@@ -107,22 +113,10 @@ def run(instruction: str, scene: str, placement: str, seed: int, planner: str = 
             result["outcome"] = "success"
         else:
             result["outcome"] = "check_failed"
-        if save_video:     # a default run writes result.json and llm_log.jsonl only
-            (out / "trace.json").write_text(json.dumps({"frames": flight.frames,
-                                                        "segments": [_segment_dict(s) for s in flight.segments]}))
     result["versions"] = versions()
     result["seconds"] = round(time.time() - t0, 2)
     (out / "result.json").write_text(json.dumps(result, indent=1, default=str))
     return result
-
-
-def _segment_dict(rec) -> dict:
-    return {"si": rec.si, "index": rec.index, "primitive": rec.primitive, "shot": rec.shot,
-            "view_start": rec.view_start.key() if rec.view_start else None,
-            "view_end": rec.view_end.key() if rec.view_end else None,
-            "frames": [rec.frame_start, rec.frame_end], "steps": [rec.step_start, rec.step_end],
-            "end_position": rec.end_position, "settled": rec.settled, "settle_seconds": rec.settle_seconds,
-            "end_check": rec.end_check, "photo_check": rec.photo_check}
 
 
 def main():

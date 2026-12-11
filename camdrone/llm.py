@@ -26,20 +26,27 @@ def server_models(base_url: str) -> list[str] | None:
 
 
 def ensure_server() -> bool:
-    """Ask the server for its model list; if none answers, start one with vLLM and wait.
-    Returns True when this call started the server (the caller stops it with stop_server())."""
+    """Ask the server for its model list; if none answers, start one with vLLM on the endpoint's port and wait.
+    Returns True when this call launched the server (the caller stops it with stop_server())."""
+    from urllib.parse import urlparse
     base_url, model = endpoint()
     models = server_models(base_url)
     if models is not None:
         if model not in models:
             raise RuntimeError(f"LLM server at {base_url} serves {models}, not {model}")
         return False
-    script = REPO / "scripts" / "llm_server.sh"
-    subprocess.run(["bash", str(script), "start"], check=True)
+    env = {**os.environ, "LLM_PORT": str(urlparse(base_url).port), "CAMDRONE_LLM_MODEL": model}
+    # exit 0: launched and ready; exit 10: a server of ours was already up or starting and is now ready
+    rc = subprocess.run(["bash", str(REPO / "scripts" / "llm_server.sh"), "start"], env=env).returncode
+    if rc not in (0, 10):
+        raise RuntimeError(f"llm_server.sh start failed with exit code {rc}")
+    started = rc == 0
     models = server_models(base_url)
     if models is None or model not in models:
+        if started:
+            stop_server()
         raise RuntimeError(f"LLM server at {base_url} did not come up with {model}")
-    return True
+    return started
 
 
 def stop_server() -> None:

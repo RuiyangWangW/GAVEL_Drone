@@ -67,6 +67,8 @@ trajectories:
   land_horizontal_speed: 0.8  # m/s
   land_vertical_speed: 0.3    # m/s
   turn_rate_deg: 90.0         # deg/s, yaw turn at the end of NAVIGATETO and at the start of LAND (not in the guide)
+  connect_radius: 1.5         # m, an emergency landing (or a cell off eye level with no clear lattice route) joins the eye-height grid within this distance (not in the guide)
+  clearance_tolerance: 0.02   # m, a joining segment may dip this far below the drone clearance or its end clearances (the field is interpolated at 0.10 m) (not in the guide)
 
 executor:
   video_fps: 25               # render every k = round(1 / (25 dt)) steps
@@ -78,10 +80,11 @@ executor:
   settle_speed: 0.10          # m/s
   settle_time: 0.5            # s
   settle_timeout: 5.0         # s
+  emergency_hover: 1.0        # s of hover after the monitor stops the plan, before landing (not in the guide)
   dolly_lens_ease: 1.5        # s, lens reset when recording continues after DOLLYZOOM
   photo_hold: 1.5             # s each photo is held in onboard.mp4
   photo_settle: 0.5           # s of settled hover before the photo frame is taken (not in the guide)
-  rest_height: 0.0            # m, drone position above the pad floor when landed (not in the guide)
+  rest_height: 0.20           # m, drone position above the pad floor when landed: the x500 body reaches 0.176 m below its origin and RAPTOR holds the drone up to 2 cm below its setpoint (not in the guide)
   path_person_margin: 0.1     # m, NAVIGATETO/LAND grid paths keep min_person_distance + this from the person (not in the guide)
   rotor_rpm_kinematic: 6000   # rpm, propeller spin drawn in kinematic mode (not in the guide)
   motion_blur_samples: 8      # video renderer, as the HyperDrone notebook (shutter = one simulation step)
@@ -124,6 +127,7 @@ mppi:
   w_offset: 2.0               # cost per m^2 of offset from the led reference (the nominal setpoints)
   w_obstacle: 2000.0          # cost per m^2 below obstacle_margin
   obstacle_margin: 0.40       # m, clearance below which the obstacle cost starts
+  obstacle_deadband: 0.05     # m of clearance the rollouts may lose relative to a reference closer than the margin
   w_person: 2000.0            # cost per m^2 inside person_margin of the person's axis
   person_margin: 0.95         # m
   field_resolution: 0.10      # m, 3-D clearance field used by the obstacle cost

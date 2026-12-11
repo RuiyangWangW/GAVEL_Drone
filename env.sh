@@ -23,3 +23,12 @@ fi
 # LLM endpoint (Qwen3.8-27B served by vLLM, started and stopped by scripts/llm_server.sh).
 export CAMDRONE_LLM_BASE_URL=${CAMDRONE_LLM_BASE_URL:-http://127.0.0.1:18766/v1}
 export CAMDRONE_LLM_MODEL=${CAMDRONE_LLM_MODEL:-qwen3.8-27b}
+# The machine is shared (64 cores). Without a limit, numpy's OpenBLAS and the dynamics' OpenMP pools each start
+# one thread per core and a single flight spins 20-30 of them; one drone needs none of that.
+export OMP_NUM_THREADS=${OMP_NUM_THREADS:-4}
+export OPENBLAS_NUM_THREADS=${OPENBLAS_NUM_THREADS:-4}
+export MKL_NUM_THREADS=${MKL_NUM_THREADS:-4}
+# Keep the OptiX and CUDA compile caches off the root disk, which fills up on this machine.
+export OPTIX_CACHE_PATH=$CAMDRONE_DATA/cache/optix
+export CUDA_CACHE_PATH=$CAMDRONE_DATA/cache/nv
+mkdir -p "$OPTIX_CACHE_PATH" "$CUDA_CACHE_PATH"

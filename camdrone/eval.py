@@ -2,8 +2,9 @@
 
     python -m camdrone.eval --suite configs/suite.yaml [--planner llm|mock] [--mode dynamic|kinematic] [--name NAME]
 
-Appends one result per case to outputs/eval/<name>/results.jsonl (cases already there are skipped, so an
-interrupted suite resumes) and writes summary.md next to it.
+Appends one result per case to outputs/eval/<name>/results.jsonl (cases already there with one of the four
+outcomes are skipped, so an interrupted suite resumes; cases that ended in an error run again) and writes
+summary.md next to it.
 """
 from __future__ import annotations
 
@@ -53,8 +54,12 @@ def failure_reason(r: dict) -> str:
     return ""
 
 
+def _goal_text(goals: list[dict]) -> str:
+    return "; ".join(g["shot"] + "(" + ", ".join(f"{k}={v}" for k, v in sorted(g["view"].items())) + ")" for g in goals)
+
+
 def summarise(results: list[dict], suite: dict, path: Path):
-    instr = suite["instructions"]
+    instr = [c["text"] for c in suite["instructions"]]
     lines = [f"# Suite summary", "",
              f"Scene {suite['scene']}, planner {suite['planner']}, mode {suite['mode']}, "
              f"{len(results)} runs ({len(instr)} instructions x {len(suite['placements'])} placements x "
@@ -113,6 +118,19 @@ def summarise(results: list[dict], suite: dict, path: Path):
               f"- Mean planning calls per run: {calls:.2f}"]
     goal_methods = Counter((r.get("goal_extraction") or {}).get("method") for r in results)
     lines.append(f"- Goal extraction: " + ", ".join(f"{k} {v}" for k, v in goal_methods.items()))
+    # extracted goals against the guide's suite table
+    compared = [r for r in results if "goal_match" in r]
+    if compared:
+        matched = sum(1 for r in compared if r["goal_match"])
+        lines += ["", "## Goals against the suite table", "",
+                  f"- Extracted goal equals the expected goal: {matched} of {len(compared)}",
+                  "- The feasibility table above uses the extracted goal. Mismatches, with the search's verdict on both goals:"]
+        for r in compared:
+            if not r["goal_match"]:
+                got = (r.get("feasibility") or {}).get("reachable")
+                exp = (r.get("feasibility_expected") or {}).get("reachable")
+                lines.append(f"  - #{r['case_index']} {r['placement']} seed {r['seed']}: extracted {_goal_text(r['goal'])} "
+                             f"(reachable {got}), expected {_goal_text(r['goal_expected'])} (reachable {exp})")
     flown = [r for r in results if r.get("flight")]
     if flown:
         mx = max(r["flight"]["max_tracking_error_m"] for r in flown)
@@ -153,22 +171,22 @@ def main():
             r = json.loads(line)
             done[r["case"]] = r
     (out / "suite.json").write_text(json.dumps({**suite, "versions": versions()}, indent=1))
-    started = ensure_server() if suite["planner"] == "llm" else False
-    llm = None
-    if suite["planner"] == "llm":
+    cases = [(i, c, p, s) for p in suite["placements"] for s in suite["seeds"]
+             for i, c in enumerate(suite["instructions"], 1)]
+    pending = [(i, c, p, s) for i, c, p, s in cases if done.get(case_key(i, p, s), {}).get("outcome") in (None, "error")]
+    started, llm = False, None
+    if pending and suite["planner"] == "llm":
+        started = ensure_server()
         pc = cfg["planner"]
         llm = LLM(out / "llm_log_tmp.jsonl", temperature=pc["temperature"], max_tokens=pc["max_tokens"])
     try:
-        cases = [(i, text, p, s) for p in suite["placements"] for s in suite["seeds"]
-                 for i, text in enumerate(suite["instructions"], 1)]
-        for i, text, p, s in cases:
+        for i, c, p, s in pending:
             key = case_key(i, p, s)
-            if key in done:
-                continue
+            text = c["text"]
             t0 = time.time()
             try:
                 r = run(text, suite["scene"], p, s, suite["planner"], suite["mode"], save_video=False,
-                        run_id=f"eval/{name}/runs/{key}", cfg=cfg, llm=llm)
+                        run_id=f"eval/{name}/runs/{key}", cfg=cfg, llm=llm, expected_goals=c["expected"])
             except Exception as e:
                 r = {"instruction": text, "scene": suite["scene"], "placement": p, "seed": s, "outcome": "error",
                      "error": f"{type(e).__name__}: {e}", "traceback": traceback.format_exc()}

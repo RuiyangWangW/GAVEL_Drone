@@ -18,13 +18,6 @@ from camdrone.planner import LLMPlanner, plan_task
 from camdrone.sim.scene import ensure_world
 from camdrone.verifier import format_plan
 
-EXPECTED = {   # the guide's expected goals
-    1: [("photo", {})], 2: [("photo", {"dist": "close", "side": "left"})], 3: [("photo", {"dist": "far", "side": "back"})],
-    4: [("photo", {"level": "high"})], 5: [("hold", {})], 6: [("orbit", {})], 7: [("dollyzoom", {})],
-    8: [("pushin", {"dist": "close"})], 9: [("rise", {"level": "high"})], 10: [("orbit", {}), ("photo", {"dist": "far"})],
-    11: [("photo", {"side": "front"}), ("arcright", {})], 12: [("photo", {"side": "back"})],
-}
-
 
 def main():
     ap = argparse.ArgumentParser()
@@ -39,7 +32,8 @@ def main():
     pc = cfg["planner"]
     for placement in suite["placements"]:
         world, _ = ensure_world(suite["scene"], placement, args.seed, cfg)
-        for i, text in enumerate(suite["instructions"], 1):
+        for i, c in enumerate(suite["instructions"], 1):
+            text = c["text"]
             case = out / f"{placement}_s{args.seed}_{i:02d}"
             case.mkdir(exist_ok=True)
             log = case / "llm_log.jsonl"
@@ -47,7 +41,7 @@ def main():
             llm = LLM(log, temperature=pc["temperature"], max_tokens=pc["max_tokens"])
             goals, rec = extract(text, list(world.persons), llm, retries=pc["goal_schema_retries"])
             got = sorted((g.shot, tuple(sorted(dict(g.view).items()))) for g in goals)
-            want = sorted((s, tuple(sorted(v.items()))) for s, v in EXPECTED[i])
+            want = sorted((g["shot"], tuple(sorted(g.get("view", {}).items()))) for g in c["expected"])
             reachable, _ = feasibility.search(world, goals)
             o = plan_task(text, goals, world, LLMPlanner(llm), max_calls=pc["max_llm_calls"], max_fixes=pc["max_model_fixes"])
             (case / "plan.json").write_text(json.dumps({"instruction": text, "goals": [g.to_dict() for g in goals],

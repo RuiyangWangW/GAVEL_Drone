@@ -7,7 +7,7 @@ import pytest
 
 from camdrone.config import load_config
 from camdrone.trajectories import Builder, min_jerk
-from camdrone.world import World
+from camdrone.world import View, World
 
 FIX = Path(__file__).parent / "fixtures"
 DT = 0.01
@@ -22,12 +22,19 @@ class OpenGrid:
         return np.zeros((len(pts), 2), int)
 
     free = np.ones((1, 1), bool)
+    resolution = 0.1
+
+
+class OpenField:
+    """No obstacles: 10 m of clearance everywhere."""
+    def query(self, pts):
+        return np.full(np.asarray(pts).shape[:-1], 10.0)
 
 
 @pytest.fixture(scope="module")
 def builder():
     world = World.load(FIX / "world_open.json")
-    return Builder(world, OpenGrid(), load_config(), DT)
+    return Builder(world, OpenGrid(), load_config(), DT, OpenField())
 
 
 def S(*names):
@@ -95,7 +102,7 @@ def test_takeoff_and_land(builder):
     segs = builder.build(S("TAKEOFF", "NAVIGATETO", "TAKEPHOTO", "LAND"))
     up = by_name(segs, "TAKEOFF")
     assert np.allclose(up.pos[:, :2], up.pos[0, :2]) and up.pos[-1][2] == pytest.approx(1.5)
-    assert len(up.pos) * DT == pytest.approx(1.5 / 0.5, abs=DT)
+    assert len(up.pos) * DT == pytest.approx((1.5 - builder.pad[2]) / 0.5, abs=DT)
     land = by_name(segs, "LAND")
     assert np.allclose(land.pos[-1], builder.pad)
     assert by_name(segs, "TAKEPHOTO").shot == "photo"
@@ -104,3 +111,82 @@ def test_takeoff_and_land(builder):
 def test_unrecorded_move_captures_nothing(builder):
     segs = builder.build(S("TAKEOFF", "NAVIGATETO", "PULLOUT", "STARTRECORDING", "RISE", "STOPRECORDING", "LAND"))
     assert by_name(segs, "PULLOUT").shot is None and by_name(segs, "RISE").shot == "rise"
+
+
+def _max_jump(segs):
+    pos = np.concatenate([s.pos for s in segs])
+    return float(np.linalg.norm(np.diff(pos, axis=0), axis=1).max())
+
+
+def test_grid_legs_fly_at_eye_height(builder):
+    """NAVIGATETO and LAND leave a low cell vertically and cross the room at eye height."""
+    segs = builder.build(S("TAKEOFF", "NAVIGATETO", "LOWER", "ARCLEFT", "LAND"))
+    land = by_name(segs, "LAND")
+    eye = builder.eye_z
+    assert land.pos[0, 2] < eye - 0.5                       # starts at a low cell
+    moving = np.linalg.norm(np.diff(land.pos[:, :2], axis=0), axis=1) > 1e-6
+    assert moving.sum() > 100 and np.allclose(land.pos[1:][moving, 2], eye)
+    assert _max_jump(segs) < 0.02
+
+
+def test_navigate_straight_up_is_continuous(builder):
+    """Home directly above: NAVIGATETO is a vertical move, not a jump."""
+    segs = builder.build(S("TAKEOFF", "NAVIGATETO", "LOWER", "TAKEPHOTO", "NAVIGATETO", "TAKEPHOTO", "LAND"))
+    nav = [s for s in segs if s.primitive == "NAVIGATETO"][1]
+    assert len(nav.pos) > 100 and _max_jump(segs) < 0.02
+
+
+def test_path_yaw_turns_at_the_turn_rate(builder):
+    xy = np.array([[0.0, 0.0], [2.0, 0.0], [2.0, 2.0]])
+    p, y = builder.along(xy, 1.5, 0.8)
+    step = math.radians(builder.tr["turn_rate_deg"]) * DT
+    assert np.abs(np.diff(y)).max() <= step + 1e-9
+    assert y[-1] == pytest.approx(math.pi / 2, abs=1e-6)
+
+
+def test_routes_off_eye_level_use_clear_lattice_moves():
+    """(far, left, eye) not free under a free (far, left, high): LAND from the high cell does not drop
+    straight down there; it takes verified lattice moves to another eye-level cell first."""
+    world = World.load(FIX / "world_open.json")
+    p = world.persons["person_1"]
+    blocked = View("far", "left", "eye")
+    p.free[blocked] = False
+    p.clear = {c for c in p.clear if blocked not in c}
+    b = Builder(world, OpenGrid(), load_config(), DT, OpenField())
+    route = b.lattice_route("person_1", View("far", "left", "high"))
+    assert route[0] == View("far", "left", "high") and route[-1].level == "eye" and blocked not in route
+    assert all(world.is_clear("person_1", u, v) for u, v in zip(route, route[1:]))
+    segs = b.build(S("TAKEOFF", "NAVIGATETO", "RISE", "PULLOUT", "ARCRIGHT", "TAKEPHOTO", "LAND"))
+    land = by_name(segs, "LAND")
+    cell = np.array(world.cell_position("person_1", blocked))
+    assert land.pos[0] == pytest.approx(np.array(world.cell_position("person_1", View("far", "left", "high"))))
+    assert np.linalg.norm(land.pos - cell, axis=1).min() > 0.5
+    assert _max_jump(segs) < 0.02 and np.allclose(land.pos[-1], b.pad)
+
+
+def test_home_off_eye_level_without_a_lattice_route_joins_the_grid():
+    """Home (medium, front, high) with no clear lattice pair: NAVIGATETO and LAND reach it and leave it
+    through a clear straight segment to the eye-height grid."""
+    from camdrone.sim.affordance import Grid
+    world = World.load(FIX / "world_open.json")
+    p = world.persons["person_1"]
+    for v in (View("medium", "front", "eye"),):
+        p.free[v] = False
+    home = View("medium", "front", "high")
+    p.clear = {c for c in p.clear if home not in c and View("medium", "front", "eye") not in c}
+    p.home = home
+    n = 49
+    grid = Grid((-6.0, -6.0), 0.25, (n, n), np.full((n, n), 10.0), np.ones((n, n), bool), 0.45)
+    grid.keep_out(p.position, 0.9)
+    b = Builder(world, grid, load_config(), DT, OpenField())
+    segs = b.build(S("TAKEOFF", "NAVIGATETO", "TAKEPHOTO", "LAND"))
+    nav = by_name(segs, "NAVIGATETO")
+    assert np.allclose(nav.pos[-1], world.cell_position("person_1", home))
+    assert _max_jump(segs) < 0.02 and np.allclose(by_name(segs, "LAND").pos[-1], b.pad)
+
+
+def test_land_near_the_pad_goes_straight_down(builder):
+    start = builder.pad + np.array([0.05, 0.0, 0.3])
+    land = builder.land(-1, start, 0.0, start, 60.0, False)
+    assert land.pos[:, 2].max() <= start[2] + 1e-9
+    assert np.allclose(land.pos[-1], builder.pad)

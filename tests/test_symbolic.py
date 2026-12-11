@@ -4,6 +4,7 @@ import random
 from pathlib import Path
 
 import pytest
+import yaml
 
 from camdrone import feasibility, goal, primitives as P
 from camdrone.planner import MockPlanner, plan_task
@@ -243,6 +244,11 @@ SUITE = [
     ("Take a photo of me from the front, then record a video arcing right.", [("photo", {"side": "front"}), ("arcright", {})]),
     ("Capture me from behind.", [("photo", {"side": "back"})]),
 ]
+
+
+def test_suite_file_matches_the_guide_table():
+    suite = yaml.safe_load((REPO / "configs" / "suite.yaml").read_text())
+    assert [(c["text"], [(g["shot"], g.get("view", {})) for g in c["expected"]]) for c in suite["instructions"]] == SUITE
 
 
 @pytest.mark.parametrize("text,expected", SUITE)

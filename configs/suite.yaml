@@ -1,19 +1,33 @@
 # The test suite: 12 instructions, both placements, three seeds each (72 runs), no video.
+# `expected` is the goal from the guide's suite table; eval compares the extracted goal with it and runs the
+# feasibility search on both.
 scene: ProcTHOR-Train-72    # the only one of Train-1/72/99 where a medium orbit fits in the open placement
 placements: [open, near_wall]
 seeds: [0, 1, 2]
 planner: llm
 mode: dynamic
 instructions:
-  - Take a picture of me.
-  - Take a close-up photo of me from my left.
-  - Take a full-body picture of me from behind.
-  - Get a portrait of me from above.
-  - Record a short video of me.
-  - Record a video orbiting me.
-  - Film a dolly zoom on me.
-  - Record a video that pushes in to a close-up.
-  - Record a video that rises above me.
-  - Record a video orbiting me, then take a full-body photo.
-  - Take a photo of me from the front, then record a video arcing right.
-  - Capture me from behind.
+  - text: Take a picture of me.
+    expected: [{shot: photo}]
+  - text: Take a close-up photo of me from my left.
+    expected: [{shot: photo, view: {dist: close, side: left}}]
+  - text: Take a full-body picture of me from behind.
+    expected: [{shot: photo, view: {dist: far, side: back}}]
+  - text: Get a portrait of me from above.
+    expected: [{shot: photo, view: {level: high}}]
+  - text: Record a short video of me.
+    expected: [{shot: hold}]
+  - text: Record a video orbiting me.
+    expected: [{shot: orbit}]
+  - text: Film a dolly zoom on me.
+    expected: [{shot: dollyzoom}]
+  - text: Record a video that pushes in to a close-up.
+    expected: [{shot: pushin, view: {dist: close}}]
+  - text: Record a video that rises above me.
+    expected: [{shot: rise, view: {level: high}}]
+  - text: Record a video orbiting me, then take a full-body photo.
+    expected: [{shot: orbit}, {shot: photo, view: {dist: far}}]
+  - text: Take a photo of me from the front, then record a video arcing right.
+    expected: [{shot: photo, view: {side: front}}, {shot: arcright}]
+  - text: Capture me from behind.
+    expected: [{shot: photo, view: {side: back}}]
