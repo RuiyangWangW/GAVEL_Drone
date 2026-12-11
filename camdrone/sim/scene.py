@@ -1,0 +1,437 @@
+"""Scene setup: load the house, place the person, compute the affordances, write world.json.
+
+    python -m camdrone.sim.scene --scene ProcTHOR-Train-72 --placement open --seed 0
+
+Runs once per (scene, placement, seed); the result is cached under outputs/worlds/.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import time
+from pathlib import Path
+
+import numpy as np
+
+from ..config import load_config
+from ..world import ALL_VIEWS, LEVELS, Person, View, World, lattice_from_config, neighbours, pair_key, pick_home
+from .affordance import Geometry, Grid
+
+REPO = Path(__file__).resolve().parents[2]
+HUMAN_GLB = REPO / "assets" / "human.glb"
+CACHE = Path(os.environ.get("CAMDRONE_DATA", REPO)) / "cache" / "rl_tools" / "annotations"
+
+# Box mannequin, used only when assets/human.glb is missing. Asset frame: x forward, y left, z up.
+MANNEQUIN = [  # (size, centre, colour)
+    ((0.14, 0.14, 0.85), (0, 0.10, 0.425), (0.20, 0.25, 0.45)),   # left leg
+    ((0.14, 0.14, 0.85), (0, -0.10, 0.425), (0.20, 0.25, 0.45)),  # right leg
+    ((0.22, 0.40, 0.60), (0, 0, 1.15), (0.55, 0.55, 0.60)),       # torso
+    ((0.10, 0.10, 0.60), (0, 0.25, 1.15), (0.55, 0.55, 0.60)),    # left arm
+    ((0.10, 0.10, 0.60), (0, -0.25, 1.15), (0.55, 0.55, 0.60)),   # right arm
+    ((0.20, 0.18, 0.24), (0, 0, 1.58), (0.85, 0.70, 0.60)),       # head
+    ((0.04, 0.04, 0.04), (0.12, 0, 1.58), (0.90, 0.10, 0.10)),    # nose
+    ((0.02, 0.30, 0.30), (0.12, 0, 1.25), (0.90, 0.10, 0.10)),    # chest panel
+]
+
+
+def load_house(name: str, fidelity: str = "high"):
+    import hyperlux
+    reference = hyperlux.datasets.procthor.Train200()[name].reference
+    return hyperlux.load_scene(reference, fidelity=fidelity, preserve_instances=True)
+
+
+def person_assembly(fidelity: str = "high"):
+    """(assembly, description). The GLB faces +x with its feet at z=0 (assets/SOURCES.md)."""
+    import hyperlux
+    if HUMAN_GLB.exists():
+        return hyperlux.load_assembly(str(HUMAN_GLB), fidelity=fidelity), "assets/human.glb (Microsoft Rocketbox Male_Adult_06, MIT)"
+    assembly = hyperlux.ObjectAssembly()
+    for size, centre, colour in MANNEQUIN:
+        assembly.add_part(hyperlux.primitives.box(size=size, color=colour), hyperlux.make_transform(position=centre))
+    return assembly, "box mannequin"
+
+
+def yaw_quaternion(yaw: float):
+    return (math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2))
+
+
+def add_person(scene, world: World, person_id: str = "person_1", fidelity: str = "high") -> tuple[int, int]:
+    """Add the person to a loaded house (before renderer.init); returns the instance id range [n0, n1)."""
+    import hyperlux
+    p = world.persons[person_id]
+    assembly, _ = person_assembly(fidelity)
+    n0 = scene.num_instances
+    scene.add_assembly(assembly, hyperlux.make_transform(position=(p.position[0], p.position[1], p.floor_z),
+                                                        orientation_wxyz=yaw_quaternion(p.yaw)))
+    return n0, scene.num_instances
+
+
+def _open_yaw(dists: np.ndarray, yaws: np.ndarray, window_deg: float) -> float:
+    """Facing direction: the yaw whose +-window has the largest minimum horizontal free distance."""
+    best, best_yaw = -1.0, 0.0
+    for deg in range(0, 360, 5):
+        y = math.radians(deg)
+        diff = np.abs((yaws - y + math.pi) % (2 * math.pi) - math.pi)
+        sel = diff <= math.radians(window_deg)
+        score = float(np.min(dists[sel])) if sel.any() else 0.0
+        if score > best:
+            best, best_yaw = score, y
+    return best_yaw
+
+
+def choose_placement(geo: Geometry, scene, placement: str, seed: int, cfg: dict) -> dict:
+    """Sample free positions, score them by horizontal clearance at 1.5 m, pick the placement."""
+    import hyperlux
+    sc = cfg["scene"]
+    CACHE.mkdir(parents=True, exist_ok=True)
+    fs = hyperlux.FreeSpace(scene, parameters=hyperlux.FreeSpaceParameters(
+        min_clearance=sc["freespace_min_clearance"], min_required_positions=sc["freespace_table_size"],
+        max_candidates_tested=sc["freespace_max_tested"]), cache_directory=str(CACHE))
+    pts = fs.sample(sc["freespace_candidates"], seed=seed)
+    xy = np.unique(np.round(pts[:, :2], 4), axis=0)
+    # floor under each candidate: straight down from the sampled point; keep floor hits only
+    down, hit = geo.vertical(np.column_stack([xy, np.full(len(xy), 1.0)]), -1)
+    names = [scene.object_name(scene.instance_object(int(h))) if h != 0xFFFFFFFF else "" for h in hit]
+    on_floor = np.array([n.startswith("Floor") for n in names]) & np.isfinite(down)
+    xy, floor_z = xy[on_floor], (1.0 - down)[on_floor]
+    h = sc["open_clearance_height"]
+    ring, ring_yaw = geo.horizontal(np.column_stack([xy, floor_z + h]))
+    hclear = ring.min(axis=1)
+    if placement == "open":
+        # largest horizontal clearance, read as "a full orbit at medium distance fits": among the candidates
+        # with room for the medium circle, the one whose medium eye-level circle has the most drone clearance
+        lat = cfg["lattice"]
+        r, eye = lat["dist_radius"]["medium"], lat["level_height"]["eye"]
+        room = np.nonzero(hclear >= r + cfg["affordance"]["min_clearance"])[0]
+        if len(room) == 0:
+            k = int(np.argmax(hclear))
+        else:
+            th = np.radians(np.arange(0, 360, sc["orbit_check_step_deg"]))
+            circle = np.concatenate([np.column_stack([xy[i, 0] + r * np.cos(th), xy[i, 1] + r * np.sin(th),
+                                                      np.full(len(th), floor_z[i] + eye)]) for i in room])
+            orbit_clear = geo.clearance(circle).reshape(len(room), len(th)).min(axis=1)
+            k = int(room[np.argmax(orbit_clear)])
+    elif placement == "near_wall":
+        lo, hi = sc["near_wall_distance"]
+        ok = np.nonzero((hclear >= lo) & (hclear <= hi))[0]
+        if len(ok) == 0:
+            raise RuntimeError(f"no candidate {lo}-{hi} m from a wall")
+        # the wall is on one side only: prefer the candidate most open elsewhere (median ray distance)
+        openness = np.median(np.minimum(ring[ok], 10.0), axis=1)
+        k = int(ok[np.argmax(openness)])
+    else:
+        raise ValueError(placement)
+    yaw = _open_yaw(ring[k], ring_yaw, sc["facing_window_deg"])
+    return {"xy": xy[k].tolist(), "floor_z": float(floor_z[k]), "yaw": yaw, "horizontal_clearance": float(hclear[k]),
+            "candidates": int(len(xy)), "candidate_clearance_max": float(hclear.max())}
+
+
+def arc_points(world: World, pid: str, a: View, b: View, step: float) -> np.ndarray:
+    """Samples of the reference segment between two adjacent cells (straight for dist and level, arc for side)."""
+    pa, pb = np.array(world.cell_position(pid, a)), np.array(world.cell_position(pid, b))
+    if a.side == b.side:
+        n = max(2, int(math.ceil(np.linalg.norm(pb - pa) / step)) + 1)
+        return pa + np.linspace(0, 1, n)[:, None] * (pb - pa)
+    p = world.persons[pid]
+    r = world.lattice["dist_radius"][a.dist]
+    z = p.floor_z + world.lattice["level_height"][a.level]
+    az_a = p.yaw + math.radians(world.lattice["side_azimuth_deg"][a.side])
+    delta = (math.radians(world.lattice["side_azimuth_deg"][b.side]) - math.radians(world.lattice["side_azimuth_deg"][a.side]))
+    delta = (delta + math.pi) % (2 * math.pi) - math.pi
+    n = max(2, int(math.ceil(r * abs(delta) / step)) + 1)
+    az = az_a + np.linspace(0, 1, n) * delta
+    return np.column_stack([p.position[0] + r * np.cos(az), p.position[1] + r * np.sin(az), np.full(n, z)])
+
+
+def affordances(world: World, pid: str, geo: Geometry, grid: Grid, component: np.ndarray, cfg: dict) -> dict:
+    """free flags, clear pairs and home for one person, written into world.persons[pid]."""
+    af = cfg["affordance"]
+    body = np.array(list(world.body_points(pid).values()))
+    cells = list(ALL_VIEWS)
+    pos = np.array([world.cell_position(pid, v) for v in cells])
+    clear_m = geo.clearance(pos)
+    vis = geo.visible(np.repeat(pos, len(body), axis=0), np.tile(body, (len(pos), 1))).reshape(len(pos), len(body))
+    # connected: a grid node within one step of the cell is in the pad's free component (the cell itself
+    # has passed the clearance test; its nearest node can sit in tighter space than the cell)
+    ij = grid.index(pos)
+    connected = np.zeros(len(pos), bool)
+    for di in (-1, 0, 1):
+        for dj in (-1, 0, 1):
+            a = np.clip(ij[:, 0] + di, 0, grid.shape[0] - 1)
+            b = np.clip(ij[:, 1] + dj, 0, grid.shape[1] - 1)
+            connected |= component[a, b]
+    free = {}
+    detail = {}
+    for k, v in enumerate(cells):
+        ok_clear = bool(clear_m[k] >= af["min_clearance"])
+        ok_vis = int(vis[k].sum()) >= af["min_visible_body_points"]
+        free[v] = ok_clear and ok_vis and bool(connected[k])
+        detail[v.key()] = {"clearance": round(float(clear_m[k]), 3), "visible_body_points": int(vis[k].sum()),
+                           "connected": bool(connected[k])}
+    # clear pairs: every sample of the reference segment passes the clearance and visibility tests
+    pairs, samples, owners = [], [], []
+    for a in cells:
+        for b in neighbours(a):
+            if a < b and free[a] and free[b]:
+                pts = arc_points(world, pid, a, b, af["segment_step"])
+                pairs.append((a, b))
+                samples.append(pts)
+                owners.extend([len(pairs) - 1] * len(pts))
+    clear = set()
+    if pairs:
+        allpts = np.concatenate(samples)
+        owners = np.array(owners)
+        c = geo.clearance(allpts)
+        v = geo.visible(np.repeat(allpts, len(body), axis=0), np.tile(body, (len(allpts), 1))).reshape(len(allpts), len(body))
+        ok = (c >= af["min_clearance"]) & (v.sum(axis=1) >= af["min_visible_body_points"])
+        for k, (a, b) in enumerate(pairs):
+            if ok[owners == k].all():
+                clear.add(pair_key(a, b))
+    person = world.persons[pid]
+    person.free, person.clear, person.home = free, clear, pick_home(free)
+    return detail
+
+
+def build_grid(geo: Geometry, floor_z: float, cfg: dict) -> Grid:
+    af = cfg["affordance"]
+    b = geo.bounds
+    c, h = np.asarray(b["center"], float), np.asarray(b["half_extent"], float)
+    lo, hi = c[:2] - h[:2], c[:2] + h[:2]
+    res = af["grid_resolution"]
+    nx, ny = (int(math.ceil((hi[k] - lo[k]) / res)) + 1 for k in range(2))
+    xs, ys = lo[0] + res * np.arange(nx), lo[1] + res * np.arange(ny)
+    gx, gy = np.meshgrid(xs, ys, indexing="ij")
+    z = floor_z + cfg["lattice"]["level_height"]["eye"]
+    pts = np.column_stack([gx.ravel(), gy.ravel(), np.full(gx.size, z)])
+    clearance = geo.clearance(pts).reshape(nx, ny)
+    _, hit = geo.vertical(pts, -1)
+    inside = np.array([h != 0xFFFFFFFF for h in hit]).reshape(nx, ny)
+    return Grid((lo[0], lo[1]), res, (nx, ny), clearance, inside, af["min_clearance"])
+
+
+def _cells_xy(world: World, pid: str) -> np.ndarray:
+    return np.array([world.cell_position(pid, v)[:2] for v in ALL_VIEWS])
+
+
+def _min_distance(xy: np.ndarray, others: np.ndarray) -> np.ndarray:
+    return np.linalg.norm(xy[:, None, :] - others[None, :, :], axis=2).min(axis=1)
+
+
+def choose_pad(geo: Geometry, grid: Grid, component: np.ndarray, world: World, pid: str, cfg: dict):
+    """A free floor position at least start_pad_min_distance from the person and clear of the lattice
+    cells, in the same connected free space, with a clear take-off column; the one nearest that distance."""
+    sc, af = cfg["scene"], cfg["affordance"]
+    person = world.persons[pid]
+    person_xy, floor_z = person.position, person.floor_z
+    ii, jj = np.nonzero(component)
+    xy = grid.position(np.column_stack([ii, jj]))
+    d = np.linalg.norm(xy - np.asarray(person_xy), axis=1)
+    away = _min_distance(xy, _cells_xy(world, pid)) >= sc["pad_cell_distance"]
+    order = np.argsort(np.where((d >= sc["start_pad_min_distance"]) & away, d, np.inf))
+    order = [k for k in order if np.isfinite(d[k])][:400]
+    if not order:
+        raise RuntimeError("no start pad candidate")
+    cand = xy[order]
+    heights = sc["pad_column_heights"]
+    ok = np.ones(len(cand), bool)
+    for h in heights:
+        ring, _ = geo.horizontal(np.column_stack([cand, np.full(len(cand), floor_z + h)]))
+        ok &= ring.min(axis=1) >= af["min_clearance"]
+    down, hit = geo.vertical(np.column_stack([cand, np.full(len(cand), floor_z + 1.0)]), -1)
+    ok &= np.abs((floor_z + 1.0 - down) - floor_z) < 0.05
+    k = int(np.argmax(ok))
+    if not ok[k]:
+        raise RuntimeError("no start pad with a clear take-off column")
+    return (float(cand[k][0]), float(cand[k][1]), float(floor_z))
+
+
+def choose_third_person(geo: Geometry, grid: Grid, world: World, pid: str, cfg: dict) -> dict:
+    """A fixed free point about third_person_height high that sees both the person and the pad."""
+    sc, af = cfg["scene"], cfg["affordance"]
+    p = world.persons[pid]
+    z = min(p.floor_z + sc["third_person_height"], world.extra["ceiling_z"] - sc["third_person_ceiling_gap"])
+    ii, jj = np.nonzero(grid.free)
+    xy = grid.position(np.column_stack([ii, jj]))
+    person_xy, pad = np.array(p.position), np.array(world.start_pad)
+    d = np.linalg.norm(xy - person_xy, axis=1)
+    sel = (d >= sc["third_person_min_distance"]) & (d <= sc["third_person_max_distance"])
+    sel &= np.linalg.norm(xy - pad[:2], axis=1) >= sc["third_person_pad_distance"]
+    sel &= _min_distance(xy, _cells_xy(world, pid)) >= sc["pad_cell_distance"]
+    cand = np.column_stack([xy[sel], np.full(sel.sum(), z)])
+    if len(cand) == 0:
+        raise RuntimeError("no third-person candidate")
+    ok = geo.clearance(cand) >= sc["third_person_min_clearance"]
+    body = np.array(list(world.body_points(pid).values()))
+    vis = geo.visible(np.repeat(cand, len(body), axis=0), np.tile(body, (len(cand), 1))).reshape(len(cand), len(body))
+    ok &= vis.sum(axis=1) >= len(body)
+    ok &= geo.line_of_sight(cand, np.tile(pad + (0, 0, 0.3), (len(cand), 1)))
+    if not ok.any():
+        raise RuntimeError("no third-person point sees both the person and the pad")
+    # the person and the pad both inside the frame; among those, the point that sees the person most
+    # from the front
+    c = cand[ok]
+    pv, padv = person_xy - c[:, :2], pad[:2] - c[:, :2]
+    ang = np.abs(np.arctan2(pv[:, 0] * padv[:, 1] - pv[:, 1] * padv[:, 0], (pv * padv).sum(axis=1)))
+    facing = np.array([math.cos(p.yaw), math.sin(p.yaw)])
+    frontness = ((c[:, :2] - person_xy) @ facing) / np.linalg.norm(c[:, :2] - person_xy, axis=1)
+    score = np.where(np.degrees(ang) <= sc["third_person_max_spread_deg"], frontness, -np.inf)
+    if not np.isfinite(score).any():
+        raise RuntimeError("no third-person point frames both the person and the pad")
+    k = int(np.argmax(score))
+    pos = c[k]
+    look = (np.array([*person_xy, p.floor_z + 1.0]) * 2 + np.array([*pad[:2], p.floor_z + 0.5])) / 3
+    return {"position": pos.tolist(), "look_at": look.tolist(), "angle_person_pad_deg": float(np.degrees(ang[k])),
+            "frontness": float(frontness[k])}
+
+
+def _views_still(world: World, pid: str, scene_name: str, out_png: Path, cfg: dict):
+    """The person seen from the four medium/eye cells, with its instance mask outlined (M2 check)."""
+    import hyperlux
+    import imageio.v2 as imageio
+    from hyperlux.camera import CameraSpec, RGB, Segmentation
+    scene = load_house(scene_name, "high")
+    n0, n1 = add_person(scene, world, pid, "high")
+    W, H = 320, 480
+    r = hyperlux.HyperLux(width=W, height=H, batch_size=4, fidelity="high",
+                          cameras=(CameraSpec("c", (RGB("rgba8"), Segmentation())),))
+    r.init(scene)
+    hfov = math.degrees(2 * math.atan(math.tan(math.radians(cfg["camera"]["vfov_deg"]) / 2) * W / H))
+    cams = []
+    for side in ("front", "left", "back", "right"):
+        v = View("medium", side, "eye")
+        cams.append(r.camera(position=world.cell_position(pid, v), look_at=world.aim_point(pid, "medium"), fov=hfov).reshape(12))
+    r.set_cameras(np.stack(cams).astype(np.float32))
+    r.render()
+    rgb = r.outputs[RGB("rgba8")].read()[..., :3].copy()
+    seg = r.outputs[Segmentation()].read()
+    mask = (seg >= n0) & (seg < n1)
+    edge = mask & ~(np.roll(mask, 1, 1) & np.roll(mask, -1, 1) & np.roll(mask, 1, 2) & np.roll(mask, -1, 2))
+    rgb[edge] = (0, 255, 0)
+    imageio.imwrite(out_png, np.concatenate(list(rgb), axis=1))
+    return {"person_pixels": [int(m.sum()) for m in mask], "instance_range": [n0, n1]}
+
+
+def plot_world(world: World, grid: Grid, path: Path):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    p = next(iter(world.persons.values()))
+    fig, ax = plt.subplots(figsize=(7, 7))
+    ext = [grid.origin[0] - grid.resolution / 2, grid.origin[0] + (grid.shape[0] - 0.5) * grid.resolution,
+           grid.origin[1] - grid.resolution / 2, grid.origin[1] + (grid.shape[1] - 0.5) * grid.resolution]
+    ax.imshow(np.where(grid.inside, np.where(grid.free, 1.0, 0.45), 0.15).T, origin="lower", extent=ext, cmap="gray", vmin=0, vmax=1)
+    for v in ALL_VIEWS:
+        x, y, _ = world.cell_position(p.id, v)
+        off = {"low": -0.08, "eye": 0.0, "high": 0.08}[v.level]
+        ax.plot(x + off, y + off, "o", ms=5, color="tab:green" if p.free.get(v) else "tab:red",
+                mec="k" if v == p.home else "none")
+    ax.plot(*p.position, "b*", ms=14)
+    ax.arrow(p.position[0], p.position[1], 0.6 * math.cos(p.yaw), 0.6 * math.sin(p.yaw), color="b", width=0.03)
+    ax.plot(world.start_pad[0], world.start_pad[1], "ks", ms=9)
+    tp = world.extra.get("third_person", {}).get("position")
+    if tp:
+        ax.plot(tp[0], tp[1], "m^", ms=10)
+    r = 3.8
+    ax.set_xlim(min(p.position[0], world.start_pad[0]) - r, max(p.position[0], world.start_pad[0]) + r)
+    ax.set_ylim(min(p.position[1], world.start_pad[1]) - r, max(p.position[1], world.start_pad[1]) + r)
+    ax.set_aspect("equal")
+    nfree = sum(bool(p.free.get(v)) for v in ALL_VIEWS)
+    ax.set_title(f"{world.scene} {world.placement} seed {world.seed}: {nfree}/36 cells free (green), "
+                 f"home outlined\nperson * faces arrow, pad square, third-person camera triangle", fontsize=9)
+    fig.savefig(path, dpi=90, bbox_inches="tight")
+    plt.close(fig)
+
+
+def setup_world(scene_name: str, placement: str, seed: int, cfg: dict, out_dir: Path, high: float | None = None) -> World:
+    t0 = time.time()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    af = cfg["affordance"]
+    geo_kwargs = dict(batch=af["probe_batch"], num_probes=af["num_probes"], image=af["visibility_image"],
+                      visibility_fov_deg=af["visibility_fov_deg"], ring_half_angle_deg=af["ring_half_angle_deg"])
+    # 1. placement, without the person
+    house = load_house(scene_name, "low")
+    geo = Geometry(house, None, **geo_kwargs)
+    place = choose_placement(geo, house, placement, seed, cfg)
+    up, _ = geo.vertical([[*place["xy"], place["floor_z"] + 1.5]], +1)
+    ceiling = place["floor_z"] + 1.5 + float(up[0])
+    del geo, house
+    lattice = lattice_from_config(cfg)
+    if high is not None:
+        lattice["level_height"]["high"] = high
+    person = Person(id="person_1", room="house", position=tuple(place["xy"]), floor_z=place["floor_z"],
+                    yaw=place["yaw"], height=cfg["scene"]["person_height"])
+    world = World(scene=scene_name, placement=placement, seed=seed, lattice=lattice, start_pad=(0.0, 0.0, 0.0),
+                  persons={"person_1": person})
+    # 2. the house with the person
+    house = load_house(scene_name, "low")
+    person.instance_range = add_person(house, world, "person_1", "low")
+    geo = Geometry(house, person.instance_range, **geo_kwargs)
+    grid = build_grid(geo, person.floor_z, cfg)
+    near = grid.component(world.cell_position("person_1", View("medium", "front", "eye")))
+    if not near.any():   # the home-side cell may be blocked: use the largest component touching the person's ring
+        best = np.zeros(grid.shape, bool)
+        for v in ALL_VIEWS:
+            comp = grid.component(world.cell_position("person_1", v))
+            if comp.sum() > best.sum():
+                best = comp
+        near = best
+    world.start_pad = choose_pad(geo, grid, near, world, "person_1", cfg)
+    component = grid.component(world.start_pad)
+    detail = affordances(world, "person_1", geo, grid, component, cfg)
+    world.extra = {"placement": place, "ceiling_z": ceiling, "cells": detail, "grid_file": "grid.npz",
+                   "person_model": person_assembly("low")[1]}
+    world.extra["third_person"] = choose_third_person(geo, grid, world, "person_1", cfg)
+    grid.save(out_dir / "grid.npz")
+    world.extra["views_check"] = _views_still(world, "person_1", scene_name, out_dir / "views.png", cfg)
+    world.extra["setup_seconds"] = round(time.time() - t0, 1)
+    world.save(out_dir / "world.json")
+    plot_world(world, grid, out_dir / "world.png")
+    return world
+
+
+def world_dir(scene_name: str, placement: str, seed: int) -> Path:
+    return REPO / "outputs" / "worlds" / scene_name / f"{placement}_s{seed}"
+
+
+def ensure_world(scene_name: str, placement: str, seed: int, cfg: dict) -> tuple[World, Path]:
+    """The cached world.json for (scene, placement, seed), computing it when missing. The high level is
+    decided on the open placement: if no high cell is free there, high = ceiling - margin (not below the
+    floor value) for every placement of that scene and seed."""
+    d = world_dir(scene_name, placement, seed)
+    if (d / "world.json").exists():
+        return World.load(d / "world.json"), d
+    high = None
+    if placement != "open":
+        open_world, _ = ensure_world(scene_name, "open", seed, cfg)
+        high = open_world.lattice["level_height"]["high"]
+    world = setup_world(scene_name, placement, seed, cfg, d, high)
+    if placement == "open" and not any(world.is_free("person_1", v) for v in ALL_VIEWS if v.level == "high"):
+        lat = cfg["lattice"]
+        new_high = max(lat["high_min_height"], world.extra["ceiling_z"] - world.persons["person_1"].floor_z - lat["high_ceiling_margin"])
+        if new_high < world.lattice["level_height"]["high"]:
+            world = setup_world(scene_name, placement, seed, cfg, d, round(new_high, 3))
+            world.extra["high_lowered"] = {"from": cfg["lattice"]["level_height"]["high"], "to": round(new_high, 3)}
+            world.save(d / "world.json")
+    return world, d
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--scene", default="ProcTHOR-Train-72")
+    ap.add_argument("--placement", default="open", choices=["open", "near_wall"])
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--config", default=str(REPO / "configs" / "default.yaml"))
+    args = ap.parse_args()
+    world, d = ensure_world(args.scene, args.placement, args.seed, load_config(args.config))
+    p = world.persons["person_1"]
+    free = [v for v in ALL_VIEWS if p.free[v]]
+    print(json.dumps({"dir": str(d), "home": p.home.key() if p.home else None, "free": len(free),
+                      "clear_pairs": len(p.clear), "high": world.lattice["level_height"]["high"],
+                      "medium_eye_sides_free": {s: p.free[View("medium", s, "eye")] for s in ("front", "left", "back", "right")},
+                      "placement": world.extra["placement"]}, indent=1))
+
+
+if __name__ == "__main__":
+    main()

@@ -31,17 +31,23 @@ scene:
   name: ProcTHOR-Train-72               # suite scene: the only one of Train-1/72/99 with room for a medium orbit (not in the guide)
   freespace_candidates: 200
   freespace_min_clearance: 0.6          # hyperlux FreeSpace table (not in the guide)
-  freespace_table_size: 400
-  freespace_max_tested: 20000
+  freespace_table_size: 4000
+  freespace_max_tested: 200000
   open_clearance_height: 1.5            # m, height at which placement clearance is measured
+  orbit_check_step_deg: 10.0            # open placement: the medium eye-level circle is tested at this spacing (not in the guide)
   near_wall_distance: [0.8, 1.2]        # m, distance to the nearest wall/object for near_wall
   start_pad_min_distance: 3.0           # m from the person
   third_person_height: 2.3              # m above the floor
   person_height: 1.7                    # m, target height of the human model
   facing_window_deg: 30.0               # the person faces the direction whose +-window is most open (not in the guide)
   pad_column_heights: [0.3, 0.8, 1.5]   # m, take-off column clearance tested at these heights (not in the guide)
+  pad_cell_distance: 0.8                # m, the pad and the third-person camera keep this far from every lattice cell (not in the guide)
   third_person_min_distance: 2.0        # m from the person (not in the guide)
   third_person_max_distance: 6.0
+  third_person_pad_distance: 1.5        # m (not in the guide)
+  third_person_max_spread_deg: 55.0     # largest angle between the person and the pad seen from the camera (not in the guide)
+  third_person_min_clearance: 0.15      # m, the fixed camera only has to sit in free air (not in the guide)
+  third_person_ceiling_gap: 0.25        # m, kept below the ceiling when the ceiling is lower than 2.3 m + gap (not in the guide)
 
 planner:
   max_llm_calls: 5
