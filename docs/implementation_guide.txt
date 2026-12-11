@@ -1,0 +1,1315 @@
+GAVEL camera drone: implementation guide
+ Dec 11, 2026 · Ruiyang Wang
+
+
+
+Goal and deliverables
+Build a simulation demo in which a drone films a person indoors from one natural-
+language instruction, with every plan verified against a graph world model before flight.
+The work is done when the pipeline passes a batch of test runs and one chosen example is
+delivered as an instruction with two videos.
+
+ # one run, text results only
+ python -m camdrone.run --instruction "Record a video orbiting me, then get a
+ full-body photo" --scene ProcTHOR-Train-1 --placement open --seed 0
+
+ # many runs
+ python -m camdrone.eval --suite configs/suite.yaml
+
+ # the showcase, once everything works
+ python -m camdrone.run --instruction "..." --scene ... --placement ... --seed
+ ... --save-video
+
+
+No video is saved by default, because the pipeline is tested over many runs. A run writes
+to outputs/<run_id>/ :
+
+
+ File                  Content                                       Written
+
+  result.json          Instruction, goal, raw and verified plan,     Every run
+                       repair log, number of LLM calls, outcome,
+                       per-shot check results
+
+  llm_log.jsonl        Every prompt and reply                        Every run
+
+  onboard.mp4          The footage the drone recorded while          Only with --save-
+                       carrying out the instruction, in plan order   video
+
+  third_person.mp4     An outside view of the drone and the person   Only with --save-
+                       for the whole flight                          video
+
+
+
+
+                                                                                            1 / 29
+Final result. Once the full pipeline works across the test suite, pick one example
+instruction and rerun it with --save-video . Hand back three things: the instruction,
+onboard.mp4 and third_person.mp4 .
+
+In scope for this version
+
+    One drone, one person, one house scene.
+    The person is static for the whole plan and their location is known.
+    One instruction may ask for several shots, photos or both.
+
+Out of scope for this version
+
+    Moving people, follow shots, several people.
+    Searching for a person whose room is unknown, and reordering of shots to save flight
+    distance. Both exist in GAVEL and are listed as extensions at the end.
+    Any real-robot code.
+
+
+Decisions
+Five choices are fixed. The session follows them as written.
+
+
+ Decision                   Choice                        What the session does
+
+ Machine                    The lab machine: Linux,       Run everything there. The
+                            NVIDIA GPUs, internet         renderer compiles itself on first
+                            access                        use and downloads scenes and
+                                                          drone models. The renderer and
+                                                          the LLM share the GPUs, so point
+                                                          the renderer at a GPU with about
+                                                          2 GB free using
+                                                           CUDA_VISIBLE_DEVICES .
+
+ LLM                        Qwen3.8-27B, served on        Use it for both goal extraction
+                            the local machine             and planning, through its
+                                                          OpenAI-compatible endpoint.
+                                                          Details are in the planner section.
+
+ Human model                Found online by the session   Follow "Build the person": search,
+                                                          check the licence, convert to a
+                                                          static GLB, record the source.
+
+
+
+
+                                                                                                2 / 29
+ Decision                   Choice                         What the session does
+
+ GAVEL logic                Reimplemented from this        Do not depend on the GAVEL
+                            guide                          repository. The verifier, the repair
+                                                           rules and the feedback loop are
+                                                           specified here in full.
+
+ Medium when the            Photo                          It is the cheapest capture.
+ instruction names
+ neither photo nor video
+
+
+Without a GPU the renderer still runs on its CPU backend ( HYPERLUX_BACKEND=GENERIC ),
+only slowly. Lower the resolution before giving up on a machine.
+
+
+System overview
+The pipeline is GAVEL's, with camera primitives in place of manipulation primitives: an
+LLM proposes a plan, a graph world model checks and repairs it, and only a verified plan is
+flown.
+
+ 1. Scene setup (once per scene and person placement). Load the house, place the
+    person, and compute which camera positions around the person are usable. Save the
+    result as world.json .
+ 2. Goal extraction. Turn the instruction into goal facts such as captured(person,
+    orbit, any view) .
+ 3. Planning. The LLM receives the instruction, the goal, the primitive list and a summary
+    of the world, and returns a sequence of primitive calls.
+ 4. Verification. Roll the plan forward on the graph, primitive by primitive. Stop at the first
+    violated precondition. At the end, check the goal and the end constraints.
+ 5. Repair. Apply fixes that follow from the model without asking the LLM. Send
+    everything else back to the LLM as structured feedback. Allow at most 5 LLM
+    planning calls.
+ 6. Execution. Convert each primitive of the verified plan into a reference trajectory, fly
+    it with the quadrotor dynamics, and render the onboard camera.
+ 7. Checks. Test each shot against small segmentation renders from the onboard camera.
+    No video is written unless --save-video is set.
+ 8. Result. Write result.json .
+
+
+
+
+                                                                                                  3 / 29
+Stages 2 to 5 read only world.json and never touch the simulator. They can be built and
+tested on any machine.
+
+
+Environment setup
+The simulator is HyperDrone: the hyperdrone package for quadrotor dynamics and the
+hyperlux package for ray-traced rendering. Both install from PyPI and compile native
+code on first use.
+
+Where to find it
+
+    Repository: github.com/rl-tools/hyperdrone. Clone it with git clone --recursive
+    https://github.com/rl-tools/hyperdrone , because the source lives in its
+     rl_tools submodule, which is rl-tools/rl-tools.
+    Python packages and their READMEs: rl_tools/interface/python/hyperdrone and
+    rl_tools/interface/python/hyperlux .
+    Notebooks: rl_tools/docs/hyperdrone/src , and the examples folder of each
+    package.
+    Documentation: docs.hyperdrone.dev. Paper: arXiv 2610.28950.
+
+Keep the clone as a reference to read. Install the packages from PyPI as shown below.
+
+System requirements
+
+    Python 3.10 or newer, CMake 3.24 or newer, a C++17 compiler, git.
+    NVIDIA GPU: the CUDA toolkit, with CUDACXX=<cuda_toolkit_path>/bin/nvcc .
+    Other GPUs: apt install libvulkan-dev glslang-tools .
+    No GPU: nothing extra; set HYPERLUX_BACKEND=GENERIC .
+
+Install
+
+ python3 -m venv .venv && . .venv/bin/activate
+ pip install "hyperdrone[examples]" openai pillow pytest pyyaml
+ pip freeze > requirements.lock
+
+
+This guide was written against hyperlux 0.1.9, repository rl-tools/hyperdrone at
+commit 01eee73 and its rl-tools submodule at ad2e56e . Pin those if a newer release
+breaks a call.
+
+Smoke test
+
+
+
+
+                                                                                          4 / 29
+ 1. Run python3 -m hyperlux.examples.benchmark . The log line #rl_tools::hyperlux:
+    backend=... names the backend in use.
+ 2. Run the "HyperDrone Renderer" notebook ( hyperdrone/examples/Renderer.ipynb
+    in the package, also in the online docs) as a script. It must write a video with an
+    onboard view and an external view of a flying drone.
+
+The first run downloads scenes and models and compiles for several minutes. Later runs
+load from the cache.
+
+That notebook is the template for the whole executor: a dynamics.Sim , a
+hyperlux.HyperLux renderer, the drone as an overlay, and two cameras.
+
+API map
+
+These calls were read from the source at the commits above. They were not executed
+while writing this guide. When a call fails, the notebooks in the installed package are the
+ground truth, not this table.
+
+
+ Purpose                              Call
+
+ Scene catalog                        hyperlux.datasets.procthor.Train200() , then
+                                      catalog["ProcTHOR-Train-1"].reference
+
+ Load a scene                         hyperlux.load_scene(reference,
+                                      fidelity="high", preserve_instances=True)
+
+ Load a GLB as an asset               hyperlux.load_assembly(path)
+
+ Build geometry in code               hyperlux.primitives.box(size=(x, y, z),
+                                      color=(r, g, b)) ,
+                                      hyperlux.ObjectAssembly().add_part(obj,
+                                      transform)
+
+ Rigid transform                      hyperlux.make_transform(position=...,
+                                      orientation_wxyz=...)
+
+ Put an asset into the static scene   scene.add_assembly(assembly, transform)
+                                      before renderer.init(scene, ...)
+
+ Free positions in a scene            hyperlux.FreeSpace(scene,
+                                      parameters=hyperlux.FreeSpaceParameters(min_
+                                      clearance=...)).sample(n, seed=...)
+
+
+
+
+                                                                                              5 / 29
+ Purpose                          Call
+
+ Distance to nearest surface      Declare Probes() on a camera, set num_probes ,
+                                  call generate_probe_directions() and probe() ,
+                                  read renderer.outputs[Probes()].distance
+
+ Camera from a pose                renderer.camera(position=..., look_at=...,
+                                  fov=...) , world up is +z
+
+ Set all cameras                   renderer.set_cameras(array_of_shape_N_by_12
+                                  )
+
+ Render and read                   renderer.update() , renderer.render() ,
+                                   renderer.outputs[RGB("rgba8")].read()
+
+ Other outputs                     Depth() , Segmentation(labels="instance") ,
+                                   Segmentation(labels="semantic") from
+                                   hyperlux.camera
+
+ Dynamics                          hyperdrone.dynamics.Sim(num_drones=1,
+                                  parameters={"dynamics": {"dynamics":
+                                  {"model": "x500"}}}, control="position",
+                                  device="auto")
+
+ Position command                  sim.step(actions) with one row [x, y, z,
+                                  yaw] in metres and radians
+
+ Drone state                       sim.state["position"] ,
+                                   sim.state["orientation"] (wxyz), sim.dt ,
+                                   sim.rotor_rpm()
+
+ Drone as a visible overlay        articulate(drone) , Rotorcraft(...) ,
+                                   hyperlux.AssetPool().add_assembly(drone) ,
+                                   renderer.spawn(...) , renderer.set_pose(...) ,
+                                   renderer.attach(camera, overlay)
+
+
+
+
+Repository layout
+One Python package, camdrone , split so that the symbolic half imports nothing from the
+simulator.
+
+
+
+
+                                                                                          6 / 29
+ camdrone/
+   world.py                graph state, view lattice, world.json read and write
+   primitives.py           the 15 primitives: preconditions and effects
+   verifier.py             rollout, repair, goal check, end constraints
+   goal.py                 instruction -> goal facts (LLM, with a rule-based
+ fallback)
+   planner.py              LLM planner, mock planner, feedback loop
+   trajectories.py         reference trajectory for each primitive
+   sim/scene.py            load the house, place the person, build the mannequin
+   sim/affordance.py       clearance, line of sight, free cells, clear edges
+   sim/executor.py         dynamics and rendering loop
+   sim/checks.py           per-shot checks from segmentation
+   sim/recorder.py         onboard and third-person video, used only with --save-
+ video
+   run.py                  one run: command-line entry point, writes result.json
+   eval.py                 many runs: reads a suite, writes results.jsonl and
+ summary.md
+ configs/default.yaml      every number in this guide
+ configs/suite.yaml        the test suite: instructions, scenes, placements, seeds
+ tests/                    unit tests for the symbolic half
+ assets/                   human.glb (optional)
+ outputs/                  one folder per run
+
+
+Every numeric value named in this guide lives in configs/default.yaml , not in code.
+
+
+World model
+The world is a small graph, and each of the 15 primitives is a rewrite of that graph that is
+allowed only when its preconditions hold. Formally f(G, a) = eff_a(G) if pre_a(G)
+holds, and failure otherwise. This is the contract GAVEL uses for its BEHAVIOR primitives.
+
+
+Graph
+    Nodes: the house, each person p , and the drone. This version has one room node; the
+    data model keeps rooms and room_connect edges for the search extension.
+    Edges: facing(drone, p) , at most one at a time, and captured(p, shot, view) .
+    View: three discrete attributes stored on facing : dist , side , level .
+    Flags: airborne , recording .
+    Static affordances, computed once during scene setup: free(p, c) , clear(p, c,
+    c2) , home(p) .
+
+
+
+                                                                                               7 / 29
+View lattice
+A view cell is a triple (dist, side, level) . Each person has 36 cells. The camera always
+aims at the person.
+
+
+ Attribute     Values                     Geometry
+
+  dist         close, medium, far         Horizontal radius 1.0, 2.0, 3.0 m. Aim point: head,
+                                          chest, mid-body.
+
+  side         front, left, back, right   Azimuth 0, 90, 180, 270 degrees from the direction
+                                          the person faces, counter-clockwise seen from
+                                          above.
+
+  level        low, eye, high             Camera height 0.6, 1.5, 2.2 m above the floor.
+
+
+The drone position for a cell is (px + r cos(yaw_p + az), py + r sin(yaw_p + az),
+floor + h) .
+
+With a 40 degree vertical field of view, close frames head and shoulders, medium frames
+the waist up, and far frames the full body. The close radius is the minimum distance to a
+person. No primitive moves inside it, and no cell is above the person.
+
+
+Affordances
+    free(p, c) : the drone fits at cell c with at least 0.45 m clearance, the person is
+    visible from it, and the cell is connected to the start pad through free space.
+    clear(p, c, c2) : c and c2 are both free, differ by one step in one attribute, and
+    every sample of the reference segment between them is free in the same sense.
+    home(p) : (medium, front, eye) if free. Otherwise the first free cell, trying dist in
+    the order medium, far, close; side in the order front, left, right, back; level in the order
+    eye, high, low.
+
+
+Flight and camera primitives
+
+ Primitive              Preconditions                 Effects
+
+  TAKEOFF               not airborne                  airborne
+
+  LAND                  airborne                      not airborne; facing removed
+
+
+
+
+                                                                                                8 / 29
+ Primitive           Preconditions               Effects
+
+  NAVIGATETO(p)      airborne; home(p) exists    facing(drone, p) with view home(p)
+
+  STARTRECORDING     not recording               recording
+
+  STOPRECORDING      recording                   not recording
+
+
+
+Capture and move primitives
+Common preconditions: airborne and facing(drone, p) . The current view is c = (d,
+s, l) , where d is the dist, s the side and l the level.
+
+
+ Primitive         Mode          Extra preconditions             Effects
+
+  TAKEPHOTO(p)     not           none                            add captured(p, photo,
+                   recording                                     c)
+
+  HOLD(p)          recording     none                            add captured(p, hold, c)
+
+  ORBIT(p)         recording     clear holds for all four        add captured(p, orbit,
+                                 quarter arcs at (d, l)          c)
+
+  DOLLYZOOM(p)     recording     d is not far; clear(p, c,       d becomes d+1 ; add
+                                 (d+1, s, l))                    captured(p, dollyzoom,
+                                                                 new view)
+
+  PUSHIN(p)        any           d is not close; clear(p,        d becomes d-1
+                                 c, (d-1, s, l))
+
+  PULLOUT(p)       any           d is not far; clear(p, c,       d becomes d+1
+                                 (d+1, s, l))
+
+  ARCLEFT(p)       any           clear(p, c, (d, s-1,            s becomes s-1
+                                 l))
+
+  ARCRIGHT(p)      any           clear(p, c, (d, s+1,            s becomes s+1
+                                 l))
+
+  RISE(p)          any           l is not high; clear(p, c,      l becomes l+1
+                                 (d, s, l+1))
+
+  LOWER(p)         any           l is not low; clear(p, c,       l becomes l-1
+                                 (d, s, l-1))
+
+
+
+
+                                                                                            9 / 29
+     Order of dist : close, medium, far. Order of level : low, eye, high.
+     side is cyclic in the order front, left, back, right. ARCRIGHT moves the camera to its
+     own right, which is one step forward in that cycle.
+     The six moves with mode "any" also add captured(p, <move>, new view) when
+     recording is on. Unrecorded, they only reposition.
+     Shot names in captured are the lower-case primitive names: photo , hold , orbit ,
+     dollyzoom , pushin , pullout , arcleft , arcright , rise , lower .
+
+     DOLLYZOOM changes the lens during the move and resets it at the end. There is no
+     zoom state in the graph.
+
+
+Goal and end constraints
+     Goal: a set of captured(p, shot, view pattern) facts. A pattern may leave any of
+     dist , side , level unspecified. A goal fact is met when some captured fact has the
+     same person and shot and agrees on every specified attribute.
+     End constraints: the final state is not recording and not airborne.
+
+
+Plan format
+
+ [
+     {"primitive": "TAKEOFF"},
+     {"primitive": "NAVIGATETO", "arg": "person_1"},
+     {"primitive": "STARTRECORDING"},
+     {"primitive": "ORBIT", "arg": "person_1"},
+     {"primitive": "STOPRECORDING"},
+     {"primitive": "PULLOUT", "arg": "person_1"},
+     {"primitive": "TAKEPHOTO", "arg": "person_1"},
+     {"primitive": "LAND"}
+ ]
+
+
+This plan answers "Record a video orbiting me, then get a full-body photo" when home is
+(medium, front, eye) .
+
+
+
+Scene and human
+Scene setup turns a house and a person placement into world.json , the only thing the
+symbolic half reads. It runs once per scene, placement and seed.
+
+
+
+
+                                                                                              10 / 29
+Load the house
+Load one ProcTHOR scene with preserve_instances=True , so that instance
+segmentation can separate the person from the house later. Start with ProcTHOR-Train-
+1 . The world frame is z-up, in metres.
+
+
+Build the person
+Find a human model online, save it as assets/human.glb , and record its source.
+
+What to look for
+
+    One adult in a relaxed standing pose with the arms down. Not a T-pose.
+    A static mesh. The renderer applies no skinning, so a rigged file must first be posed
+    and baked to plain geometry.
+    GLB or glTF, or a format Blender can convert, such as FBX or OBJ.
+    A licence that allows research use and publishing renders, such as CC0, CC-BY or MIT.
+    Skip anything that needs payment, an account the session does not have, or terms it
+    cannot read.
+    A generic figure rather than a scan of an identifiable real person.
+    Fewer than 100,000 triangles.
+
+Where to look, in order
+
+ 1. Microsoft Rocketbox: 115 rigged avatars under the MIT licence, stored as FBX with
+    textures, plus 417 animations. It is a public GitHub repository. The avatars are rigged,
+    so bake one as described below.
+ 2. Prototyping Mannequin: a CC0, unrigged glTF of about 9,600 triangles, described by
+    its author as a dummy model for prototyping.
+ 3. Any other model that meets the list above. Read the licence on its page before
+    downloading.
+
+Baking a rigged avatar to a static mesh
+
+ 1. Get Blender as a Python module with pip install bpy if a wheel exists for the
+    Python version. Otherwise run a system Blender with --background --python .
+ 2. Import the avatar's FBX file with its textures.
+ 3. Put it in a standing pose. Apply one frame of a standing or idle animation from the
+    library, or rotate the upper-arm bones down.
+
+
+
+
+                                                                                            11 / 29
+ 4. Apply the armature modifier so that the pose becomes plain geometry, then delete
+    the armature.
+ 5. Export a GLB with textures and without skins or animations.
+
+Write assets/SOURCES.md with the URL, author, licence, download date and the
+conversion steps used.
+
+Load the result with hyperlux.load_assembly , then check it before trusting it:
+
+    Render it alone from four sides and look at the stills.
+    It must stand upright along +z, be about 1.7 m tall, and have its feet at z = 0. Fix scale
+    and axes with a transform if not.
+    Decide which way it faces and record that as the person's yaw.
+
+If no suitable model can be downloaded or converted after trying the sources above, build
+the mannequin below from boxes, so that the rest of the pipeline is not blocked. Say so in
+the final report. The asset frame is x forward, y left, z up.
+
+
+ Part           Size x, y, z (m)   Centre x, y, z (m)
+
+ Left leg       0.14, 0.14, 0.85   0, 0.10, 0.425
+
+ Right leg      0.14, 0.14, 0.85   0, -0.10, 0.425
+
+ Torso          0.22, 0.40, 0.60   0, 0, 1.15
+
+ Left arm       0.10, 0.10, 0.60   0, 0.25, 1.15
+
+ Right arm      0.10, 0.10, 0.60   0, -0.25, 1.15
+
+ Head           0.20, 0.18, 0.24   0, 0, 1.58
+
+ Nose           0.04, 0.04, 0.04   0.12, 0, 1.58
+
+ Chest panel    0.02, 0.30, 0.30   0.12, 0, 1.25
+
+
+Give the nose and chest panel a contrasting colour, so front and back are obvious in the
+footage.
+
+
+Place the person
+Prepare two placements per scene. Both are needed by the test suite.
+
+    open : the free position with the largest horizontal clearance at 1.5 m height. A full
+    orbit at medium distance should fit.
+
+
+                                                                                                 12 / 29
+    near_wall : a free position between 0.8 and 1.2 m from a wall or large object on one
+   side. A full orbit must not fit.
+
+Steps:
+
+ 1. Sample 200 candidates with hyperlux.FreeSpace(...).sample(200, seed=seed) .
+ 2. Score each with the clearance function below and pick the two placements.
+ 3. Find the floor under the chosen point with a probe or depth ray straight down.
+ 4. Record n0 = scene.num_instances , call scene.add_assembly(person, transform) ,
+   then record n1 = scene.num_instances . Instance ids in [n0, n1) are the person.
+   Verify this on one rendered segmentation image.
+ 5. Choose the start pad: a free floor position at least 3 m from the person, in the same
+    connected free space.
+
+
+Clearance and line of sight
+Two functions, both implemented with the renderer, are the only geometry the project
+needs.
+
+    clearance(points) : the distance from each point to the nearest surface. Place one
+   camera at each point with probes enabled, and take the minimum probe distance.
+   Batch the points.
+    visible(point, target) : true when target is seen from point . Render a 32 by 32
+   instance-segmentation image from a camera at point looking at target , and test
+   whether the centre pixel belongs to the person.
+
+
+Compute the affordances
+ 1. For each of the 36 cells, compute the drone position. The cell is free when clearance
+   >= 0.45 m, at least two of the three body points (head, chest, hips) are visible, and
+   the cell passes the connectivity test in step 3.
+ 2. For each pair of cells one step apart, sample the reference segment every 0.1 m,
+    straight for dist and level steps and along the arc for side steps. clear holds when
+   every sample passes the same clearance and visibility tests.
+ 3. Build a 2-D clearance grid at 0.25 m resolution at eye height. Mark a cell as not free if
+    no grid path with clearance of at least 0.45 m joins it to the start pad.
+ 4. Pick home(p) by the rule in the world model.
+
+
+
+
+                                                                                            13 / 29
+If no high cell is free in the open placement, the ceiling is too low. Lower the high
+height to the ceiling height minus 0.5 m, but not below 1.9 m, and recompute.
+
+
+Output
+Write world.json with the scene name, seed, person pose and height, start pad, lattice
+parameters, the 36 free flags, the clear pairs, home , and the instance id range of the
+person. Also save a top-down plot of the cells, coloured by free or blocked, as world.png .
+
+
+Instruction to goal
+The goal extractor maps an instruction to a list of goal facts, and the word choice in the
+instruction decides between photo and video.
+
+
+Medium and shot
+
+ Cue in the instruction                              Goal shot
+
+ "picture", "photo", "snapshot", "portrait"          photo
+
+ "video", "clip", "film", "record", with no motion   hold
+ named
+
+ A named motion, with or without the word            That motion: "orbit" or "circle around" gives
+ "video"                                              orbit ; "push in" or "move closer" gives
+                                                      pushin ; "pull back" or "move away" gives
+                                                      pullout ; "dolly zoom" gives dollyzoom ;
+                                                     "rise" gives rise ; "lower" or "descend"
+                                                     gives lower ; "arc left" and "arc right" give
+                                                      arcleft and arcright
+
+ Neither a medium nor a motion                       photo
+
+
+
+View words
+
+ Words                                                       Attribute
+
+ close-up, waist-up or medium shot, full-body                dist = close, medium, far
+
+
+
+
+                                                                                                     14 / 29
+ Words                                                Attribute
+
+ from the front, from my left, from my right, from    side = front, left, right, back
+ behind
+
+ low angle, eye level, from above or high angle       level = low, eye, high
+
+
+Attributes the instruction does not mention stay unspecified. "Left" and "right" are the
+person's own left and right.
+
+
+Goal format
+
+ {
+     "goals": [
+       {"person": "person_1", "shot": "orbit", "view": {}},
+       {"person": "person_1", "shot": "photo", "view": {"dist": "far"}}
+     ]
+ }
+
+
+
+Implementation
+     Call the LLM with the two tables above, the JSON schema and three worked
+     examples. Use temperature 0 and request JSON output.
+     Validate the reply against the schema. On a schema failure, retry once with the error
+     message, then fall back to the rule-based extractor.
+     The rule-based extractor is keyword matching over the same two tables. It also serves
+     the mock planner path and the unit tests.
+     With one person in the scene, "me" and "the person" both resolve to person_1 .
+     Write the result to goal.json .
+
+
+LLM planner
+The planner asks the LLM for one plan as a JSON list of primitive calls, and asks again only
+when the verifier returns an error it cannot repair itself.
+
+
+
+
+                                                                                           15 / 29
+Endpoint
+    The model is Qwen3.8-27B on the local machine. Reach it with the openai Python
+    client through its OpenAI-compatible endpoint, set in CAMDRONE_LLM_BASE_URL and
+    CAMDRONE_LLM_MODEL .
+    Before the first call, ask the server for its model list. If no server answers, start one
+    with vLLM from the local weights and wait until it does.
+    Temperature 0. Constrain the goal reply and the plan reply to their JSON schemas
+    with the server's structured-output option.
+    --planner llm is the default. --planner mock returns a stored plan for each suite
+    instruction; use it for the unit tests and for the milestones before M5.
+    If the model cannot be found or served, stop before M5 and report. Never present a
+    mock plan as an LLM plan.
+
+
+Prompt contents
+ 1. The role: plan camera-drone shots as a sequence of primitives.
+ 2. The 15 primitives, each with its preconditions and effects in one line of plain words.
+ 3. The lattice: the three attributes, their values and their order.
+ 4. The end constraints: recording off and landed.
+ 5. The world summary: the person's id, home(p) , and the initial state (on the pad, not
+    airborne, not recording).
+ 6. The instruction and the goal facts.
+ 7. The output format: the JSON plan format from the world model section, and nothing
+    else.
+ 8. Two worked examples: one photo task and one video task.
+
+Do not put the free and clear tables in the first prompt. The plan is checked against
+them by the verifier, and the first violation is reported back. This keeps the prompt short
+and exercises the verification loop.
+
+
+Feedback message
+When the verifier cannot repair a plan, the next prompt appends:
+
+    the previous plan,
+    the index and name of the failing primitive,
+    the state just before it (view, flags),
+
+
+
+                                                                                                16 / 29
+    the violated precondition in plain words, for example "ARCRIGHT from (medium, front,
+    eye) is blocked: the cell (medium, left, eye) is not free",
+    for a goal failure, the goal facts still unmet,
+    the free cells adjacent to the current view, so the LLM can route around the obstacle.
+
+Log every prompt and reply to outputs/<run_id>/llm_log.jsonl .
+
+
+Verifier and repair
+No plan reaches the simulator unless the verifier returns success for it. The verifier is a
+pure function of the plan, world.json and the goal.
+
+
+Verification
+ 1. Start from the initial state: on the pad, not airborne, not recording, no facing , nothing
+    captured.
+ 2. For each primitive in order, test its preconditions. On the first violation, stop and
+    return the index, the primitive, the state before it and the violated precondition.
+ 3. Otherwise apply its effects and continue.
+ 4. After the last primitive, check every goal fact, then the end constraints.
+ 5. Return success, or the list of unmet goal facts and end constraints.
+
+A malformed plan (invalid JSON, unknown primitive, unknown person) is a failure at index
+0 with the parse error as its message.
+
+
+Model-derived repairs
+These fixes follow from the model alone and are applied without calling the LLM.
+
+
+ Failure                                              Fix
+
+ A primitive needs airborne and the drone is          Insert TAKEOFF before it
+ not
+
+ A primitive needs facing(drone, p) and               Insert NAVIGATETO(p) before it
+ there is none
+
+  HOLD , ORBIT or DOLLYZOOM while not                 Insert STARTRECORDING before it
+ recording
+
+  TAKEPHOTO while recording                           Insert STOPRECORDING before it
+
+
+
+                                                                                              17 / 29
+ Failure                                      Fix
+
+  TAKEOFF while airborne, LAND while not      Delete the redundant primitive
+ airborne, STARTRECORDING while recording,
+  STOPRECORDING while not recording
+
+ A move goal is unmet and that move ran       Insert STARTRECORDING before that move
+ unrecorded
+
+ End state still recording                    Insert STOPRECORDING before the final
+                                               LAND , or append it
+
+ End state still airborne                     Append LAND
+
+
+These failures have no model-derived fix and go back to the LLM:
+
+   a blocked cell or segment ( free or clear is false),
+   a move past the end of the lattice, such as PUSHIN at close,
+   an unmet goal whose shot is missing from the plan or was taken in the wrong medium,
+   a malformed plan.
+
+
+Repair loop
+
+ for llm_call in 1..5:
+     plan = planner(instruction, goal, feedback)
+     visited = {plan}
+     repeat at most 20 times:
+         result = verify(plan)
+         if result.ok: return plan
+         fixed = apply_model_fix(plan, result)
+         if fixed is None or fixed in visited: break
+         visited.add(fixed); plan = fixed; log the fix
+     feedback = describe(result)
+ return INFEASIBLE with the last failure
+
+
+An INFEASIBLE outcome is a valid result. The drone does not fly, and the result states
+which precondition blocked the task.
+
+
+Unit tests
+Write these against a hand-made world.json , with no simulator.
+
+ 1. The example plan from the world model section passes.
+
+
+                                                                                         18 / 29
+ 2. A plan without TAKEOFF is repaired.
+ 3. A plan without NAVIGATETO is repaired.
+ 4. ORBIT without STARTRECORDING is repaired.
+ 5. TAKEPHOTO while recording gets a STOPRECORDING before it.
+ 6. A plan that ends recording and airborne gets STOPRECORDING then LAND .
+ 7. A move goal with an unrecorded move gets a STARTRECORDING .
+ 8. A plan through a blocked cell is not repaired, and the failure names the cell.
+ 9. PUSHIN at close is not repaired.
+10. A photo goal with dist far is met only by a photo taken at far.
+11. Four ARCRIGHT steps return to the start side. ARCLEFT from front gives right.
+12. The repair loop terminates on a plan built to cycle.
+13. Every plan returned by the repair loop passes verify .
+14. The rule-based goal extractor reproduces each row of the cue tables.
+
+
+Executor
+The executor flies the verified plan one primitive at a time: each primitive becomes a
+reference trajectory, the quadrotor tracks it with position commands, and a stabilised
+camera stays aimed at the person.
+
+
+Components
+Copy the structure of the "HyperDrone Renderer" notebook.
+
+    Dynamics: dynamics.Sim with one x500 drone and control="position" .
+    Check renderer (every run): one hyperlux.HyperLux at 160 by 90 with a single
+    onboard camera and instance segmentation only. It renders every fifth video frame.
+    This is all a default run renders.
+    Video renderer (only with --save-video ): a second hyperlux.HyperLux at 960 by
+    540, fidelity "high", RGB, with two cameras. Camera 0 is onboard, camera 1 is the third-
+    person view.
+    Drone overlay (only with --save-video ): the rigged x500 model, attached to the
+    third-person camera only. The onboard camera hangs below the airframe and does not
+    see it.
+
+
+
+
+                                                                                         19 / 29
+Timing
+    Read sim.dt ; it is expected to be 10 ms. Do not hard-code it.
+    Render every k = round(1 / (25 * dt)) simulation steps. The video frame rate is 1
+    / (k * dt) .
+
+
+Reference trajectories
+Moves around a person are defined in that person's cylindrical frame (r, az, h) . Each
+one interpolates from the start cell to the end cell with the minimum-jerk profile s(u) =
+10u^3 - 15u^4 + 6u^5 , u from 0 to 1.
+
+
+ Primitive                      Path                                     Speed or duration
+
+  PUSHIN , PULLOUT ,            r changes; az and h fixed                0.4 m/s, at least 2 s
+  DOLLYZOOM
+
+  ARCLEFT , ARCRIGHT            az changes by 90 degrees; r and h        0.5 m/s along the
+                                fixed                                    arc
+
+  ORBIT                         az changes by 360 degrees, towards       0.5 m/s along the
+                                the camera's right                       arc
+
+  RISE , LOWER                  h changes; r and az fixed                0.3 m/s
+
+  HOLD                          none                                     3s
+
+  TAKEPHOTO                     none                                     settle, then one
+                                                                         frame
+
+  TAKEOFF                       straight up from the pad to eye height   0.5 m/s
+
+  NAVIGATETO                    shortest path on the clearance grid at   0.8 m/s
+                                eye height to the home cell, then turn
+                                to face the person
+
+  LAND                          shortest path back above the pad,        0.8 m/s, then 0.3
+                                then straight down                       m/s
+
+  STARTRECORDING ,              none                                     instantaneous
+  STOPRECORDING
+
+
+The yaw command points the drone at the person during capture and move primitives,
+and along the path during NAVIGATETO and LAND .
+
+
+
+                                                                                             20 / 29
+Tracking
+ 1. At each simulation step, evaluate the reference and send [x, y, z, yaw] to
+     sim.step .
+ 2. The built-in position controller aims for zero velocity at the setpoint, so the drone lags
+    a moving setpoint. Keep the speeds above; lower them before changing the controller.
+ 3. After each primitive, hold the final setpoint until the drone settles: position error
+    below 0.10 m and speed below 0.10 m/s for 0.5 s, with a 5 s timeout.
+ 4. Place the drone on the pad by assigning sim.state["position"] . Confirm with a
+    hover test that the simulator frame and the scene frame agree, with gravity along -z. If
+    they differ, convert in one function only.
+
+
+Camera
+    Pose: the onboard camera sits 0.10 m below the drone's position and looks at the aim
+    point for the current dist : head, chest or mid-body. During a dist move, interpolate
+    the aim point with the same profile. This models a stabilised three-axis gimbal.
+    Field of view: 40 degrees vertical. Check whether the renderer's fov argument is
+    vertical or horizontal by rendering an object of known size, and convert if needed.
+    Dolly zoom: during DOLLYZOOM , set fov(t) = 2 * atan(tan(fov0 / 2) * r0 /
+    r(t)) . The person keeps the same size in frame while the background widens.
+    Lens reset: after DOLLYZOOM , return to fov0 . If recording is off, reset at once. If
+    recording continues, ease back over 1.5 s.
+    Third-person camera: fixed. Choose a free point about 2.3 m high from which both the
+    person and the pad are visible, using the clearance and visibility functions.
+
+
+Runtime monitor
+At every rendered frame, check two things:
+
+    the drone is within 0.5 m of its reference position,
+    the drone is at least 0.8 m from the person's vertical axis.
+
+On a violation, stop the plan, hover, land, and mark the run execution_failed . Report it;
+do not retry silently.
+
+
+Modes
+     --mode dynamic (default): the loop above.
+
+
+
+
+                                                                                            21 / 29
+    --mode kinematic : no dynamics. The camera is placed exactly on the reference at
+    every frame. It uses the same recording path, serves for debugging, and is the
+    fallback video.
+
+Leave motion blur off until the dynamic mode works. Then enable it as the notebook does.
+
+
+Recording and outputs
+A default run saves no video. It writes result.json and llm_log.jsonl and nothing
+else, so that many runs stay cheap.
+
+
+Every run: result.json
+
+ Field                                     Content
+
+  instruction , scene , placement ,        The inputs
+  seed
+
+  planner , mode                           llm or mock ; dynamic or kinematic
+
+  goal                                     The extracted goal facts
+
+  plan_raw , plan_verified                 The first LLM plan and the plan that was flown
+
+  repairs , llm_calls                      Each model-derived fix with its index and reason;
+                                           number of planning calls
+
+  outcome                                  success , infeasible , execution_failed or
+                                           check_failed
+
+  checks                                   One entry per captured shot, with the measured
+                                           values and pass or fail
+
+  flight                                   Duration, path length, maximum tracking error
+
+  versions                                 Package versions and the git commit of this
+                                           repository
+
+
+infeasible means the verifier rejected the task and nothing was flown.
+execution_failed means the runtime monitor stopped the flight. check_failed means
+the flight finished and a shot check failed. A run is a success only when the plan verified,
+the flight finished and every check passed.
+
+
+
+
+                                                                                            22 / 29
+Per-shot checks
+The check renderer gives a person mask for every fifth frame. For each shot the drone
+captured:
+
+ 1. End pose. At the end of the primitive the drone is within 0.15 m of the end cell's
+    position. For ORBIT , the swept azimuth is at least 350 degrees.
+ 2. Visible. The person's pixels are present in at least 95% of the shot's checked frames.
+ 3. Centred. The centroid of the person's pixels lies in the central 60% of the frame width
+    in at least 90% of those frames.
+ 4. Shot size at the end view. Far: the bounding box of the person is 50% to 98% of the
+    frame height and is not cut at the bottom. Medium and close: the box is cut at the
+    bottom edge and the top of the head is in frame.
+ 5. Dolly zoom only. The height of the person's bounding box changes by less than 15%
+    while the radius changes by at least 0.8 m.
+
+Calibrate the thresholds in kinematic mode first, where the camera sits exactly on the
+reference, and record them in the config.
+
+
+Only with --save-video
+    onboard.mp4 : camera 0 frames for every span between STARTRECORDING and
+    STOPRECORDING , joined in plan order with hard cuts. Each TAKEPHOTO frame is placed
+    at its position in that order and held for 1.5 s.
+    third_person.mp4 : camera 1 for the whole flight, from take-off to landing, whether or
+    not the drone is recording.
+    instruction.txt beside them.
+    Both videos use the frame rate from the executor's timing rule and are encoded with
+    imageio .
+
+There are no title cards, captions or per-segment files.
+
+
+Many runs
+camdrone.eval reads configs/suite.yaml and runs every case without video. It
+appends each result to results.jsonl and writes summary.md with:
+
+    outcome counts by instruction and by placement,
+    the share of plans that needed a model-derived repair, and the share that needed LLM
+    feedback,
+
+
+
+                                                                                          23 / 29
+     mean planning calls per run,
+     every failed case with its reason.
+
+Cache scene setup per scene, placement and seed, so that a suite computes each
+world.json once.
+
+
+
+Milestones and acceptance checks
+Eight milestones, done in order. A milestone is finished only when its check has been run
+and has passed.
+
+
+ #       Milestone              Done when
+
+ M0      Setup                  The benchmark runs, the Renderer notebook script
+                                writes a video, and the backend name is recorded.
+
+ M1      Symbolic core          Every unit test passes with a hand-made
+                                world.json and the mock planner. Nothing in this
+                                half imports the simulator.
+
+ M2      Scene and person       The person is upright and the right size in four
+                                stills. world.json and world.png exist for open
+                                and near_wall . In open , all four sides are free at
+                                medium distance and eye level. In near_wall , at
+                                least one of them is blocked.
+
+ M3      Kinematic execution    A mock plan with an orbit, a push-in and a photo
+                                runs in kinematic mode. Every per-shot check
+                                passes, and the thresholds are written to the
+                                config.
+
+ M4      Dynamic execution      The same plan runs in dynamic mode. Tracking
+                                error stays below 0.5 m at all times and below 0.25
+                                m RMS, the runtime monitor never fires, and every
+                                check passes.
+
+ M5      LLM in the loop        Goal extraction, planning and verification run on
+                                every suite instruction with the real LLM. The logs
+                                show at least one model-derived repair and at least
+                                one round of LLM feedback.
+
+ M6      Suite                  camdrone.eval finishes the whole suite without
+                                video and writes summary.md .
+
+
+
+                                                                                        24 / 29
+ #       Milestone               Done when
+
+ M7      Showcase                One instruction is chosen and rerun with --save-
+                                 video . The instruction and both videos are
+                                 delivered.
+
+
+Rules for the session
+
+     Commit after each milestone, with the milestone number in the message.
+     Look at rendered stills yourself before claiming a visual check passed. A file that
+     exists is not evidence that it shows the right thing.
+     If M4 does not pass after three distinct attempts, continue M5 to M7 in kinematic
+     mode and say so at the top of the final report. Attempts to try: lower the speeds,
+     lengthen the settle time, then drive the dynamics with the external RAPTOR policy as
+     the notebook does.
+     If the machine cannot install or run the renderer, finish M1 and the symbolic part of M5
+     with a hand-made world.json , then stop and report what is blocked.
+     Never mark a check as passed without running it, and never replace a failed result
+     with a mock one.
+
+
+Test suite and showcase
+The suite is 12 instructions, run in both placements with three seeds each: 72 runs per
+scene, none of which saves video. The showcase is one of those runs, repeated with video.
+
+
+Instructions
+
+ #       Instruction                                          Expected goal
+
+ 1       Take a picture of me.                                 photo
+
+ 2       Take a close-up photo of me from my left.             photo , close, left
+
+ 3       Take a full-body picture of me from behind.           photo , far, back
+
+ 4       Get a portrait of me from above.                      photo , high
+
+ 5       Record a short video of me.                           hold
+
+ 6       Record a video orbiting me.                           orbit
+
+
+
+
+                                                                                           25 / 29
+ #      Instruction                                              Expected goal
+
+ 7      Film a dolly zoom on me.                                  dollyzoom
+
+ 8      Record a video that pushes in to a close-up.              pushin , close
+
+ 9      Record a video that rises above me.                       rise , high
+
+ 10     Record a video orbiting me, then take a full-body         orbit ; photo , far
+        photo.
+
+ 11     Take a photo of me from the front, then record a          photo , front; arcright
+        video arcing right.
+
+ 12     Capture me from behind.                                   photo , back
+
+
+Instruction 12 names neither a medium nor a motion, so it tests the photo default.
+Instructions 6 and 10 must come back infeasible in the near_wall placement, because
+a full orbit does not fit there.
+
+
+Ground truth for feasibility
+The state space is small: airborne, recording, 36 views and the set of captured facts. Write
+a breadth-first search over it that decides, from world.json alone, whether a goal can be
+reached. Use it in the suite as the reference:
+
+
+ Search says      Pipeline says    Meaning
+
+ Reachable        success          Correct
+
+ Reachable        anything else    A miss; list the case with its reason
+
+ Unreachable      infeasible       Correct refusal
+
+ Unreachable      success          A verifier bug. This count must be zero.
+
+
+Also report how many first LLM plans were valid before any repair. That is the unverified
+baseline.
+
+
+Choosing the showcase
+ 1. Take a run with outcome success , in the open placement, in dynamic mode, planned
+    by the real LLM.
+
+
+
+
+                                                                                            26 / 29
+ 2. Prefer instruction 10. It shows a recorded move, a mode switch and a photo in one
+    flight.
+ 3. Rerun it with the same scene, placement, seed and planner, adding --save-video .
+ 4. Pull five stills from each video and look at them. The person must be in frame in
+    onboard.mp4 , and the drone must be seen circling the person in third_person.mp4 .
+ 5. Deliver the instruction, onboard.mp4 and third_person.mp4 .
+
+
+Risks and fallbacks
+Thirteen things are likely to go wrong. Each has a signal to watch for and a fallback, to be
+tried in the order written.
+
+
+ Risk                     Signal                          What to do
+
+ Downloads are             pip , the first compile or a   Retry once. Then finish M1, stop, and
+ blocked                  scene fetch fails               report which step and host failed.
+
+ The renderer and the     Renderer allocation fails,      Move the renderer to another GPU.
+ LLM fight over GPU       or the LLM server crashes       Then try
+ memory                                                   HYPERLUX_BACKEND=VULKAN , then
+                                                          GENERIC at lower resolution.
+
+ A call in the API map     AttributeError or              Read the notebooks and READMEs
+ does not exist            TypeError                      in the installed package. Pin
+                                                           hyperlux==0.1.9 if the installed
+                                                          version is newer.
+
+ The human model          The four stills                 Fix axes and scale with a transform.
+ loads lying down, at                                     Re-bake the pose. Try the next
+ the wrong size or in a                                   source. Use the mannequin last.
+ T-pose
+
+ The person mask is       One segmentation still          Give the person its own semantic
+ empty or includes the                                    class with
+ house                                                    remap_segmentation_classes and
+                                                          use semantic segmentation.
+
+ Shot sizes are wrong     Stills at the three             Check whether fov is vertical.
+                          distances                       Adjust fov first and the radii
+                                                          second.
+
+
+
+
+                                                                                                 27 / 29
+ Risk                      Signal                        What to do
+
+ No high cell is free      world.png                     Lower high as the scene section
+                                                         describes. If none is free even then,
+                                                         drop instructions 4 and 9 for that
+                                                         scene and say so.
+
+ An orbit never fits in    world.json                    Try other seeds, then the scenes
+ the open placement                                       ProcTHOR-Train-99 and ProcTHOR-
+                                                         Train-72 . Record the choice.
+
+ The drone lags or         Tracking error                Lower the speeds. Lengthen the
+ oscillates                                              settle time. Use the external
+                                                         RAPTOR policy. Use kinematic mode
+                                                         last.
+
+ The simulator frame       In the hover test the drone   Convert in one function and repeat
+ and the scene frame       drifts or appears             the hover test.
+ differ                    elsewhere
+
+ Probes do not give        Errors or implausible         Render depth along the six axis
+ usable clearances         distances                     directions from the point and take
+                                                         the minimum.
+
+ LLM replies are not       Schema failures               Use structured output. Retry once
+ valid JSON                                              with the error. Then count the call as
+                                                         failed.
+
+ The LLM cannot be         No answer from the            Use the mock planner through M4.
+ served                    endpoint                      Stop before M5 and report.
+
+
+
+
+Final report
+The session ends by writing REPORT.md at the repository root and summarising it in its
+last message. It has six parts.
+
+ 1. Status. The last milestone that passed. Whether the showcase is dynamic or
+    kinematic. The LLM that planned it. Whether the person is a downloaded model or the
+    mannequin.
+ 2. Showcase. The instruction text, the verified plan on one line, and the paths to
+    onboard.mp4 and third_person.mp4 .
+
+
+
+
+                                                                                                 28 / 29
+ 3. Suite results. The tables from summary.md , including the four feasibility counts and
+   the share of first LLM plans that were valid.
+ 4. Deviations. Every number changed from this guide, every call that differed from the
+   API map, and every fallback used.
+ 5. Open problems. What failed, the evidence, and the most likely fix.
+ 6. How to rerun. The exact commands for one run, the suite and the showcase.
+
+
+Later extensions
+   Searching for a person whose room is unknown, with a belief over rooms and an
+   expected search cost, as in GAVEL.
+   Ordering several shots to shorten the flight, re-solved after each shot.
+   A moving person as a renderer entity, with follow shots monitored at run time.
+   Several people in one scene.
+
+
+Sources
+   HyperDrone repository, commit 01eee73 , and its rl-tools submodule, commit
+   ad2e56e : the simulator source, notebooks and READMEs behind the API map.
+   HyperDrone documentation and paper.
+   GAVEL paper: the verification, repair and feedback design reused here.
+   Microsoft Rocketbox and Prototyping Mannequin: candidate human models.
+
+
+
+
+                                                                                            29 / 29
+

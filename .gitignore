@@ -1,0 +1,7 @@
+# Links to /mnt/check (the root disk is full) and generated files
+.venv
+outputs
+tmp/
+__pycache__/
+*.pyc
+.pytest_cache/
