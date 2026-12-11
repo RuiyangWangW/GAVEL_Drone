@@ -1,0 +1,81 @@
+"""Per-shot checks on the check renderer's person masks and the flown positions.
+
+For each captured shot: end pose (and the swept azimuth for ORBIT), visible, centred, shot size at the
+end view, and for DOLLYZOOM the constant person size while the radius changes.
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from ..world import World
+from .executor import Flight, SegmentRecord
+
+
+def _frames_of(flight: Flight, rec: SegmentRecord) -> list[dict]:
+    return [f["check"] for f in flight.frames[rec.frame_start - 1: rec.frame_end] if f["check"] is not None]
+
+
+def _sweep_deg(world: World, rec: SegmentRecord) -> float:
+    p = world.persons[rec.person].position
+    pos = np.asarray(rec.positions)
+    if len(pos) < 2:
+        return 0.0
+    az = np.unwrap(np.arctan2(pos[:, 1] - p[1], pos[:, 0] - p[0]))
+    return float(np.degrees(abs(az[-1] - az[0])))
+
+
+def shot_size(check: dict | None, dist: str, cfg: dict) -> tuple[bool, dict]:
+    c = cfg["checks"]
+    if not check or not check.get("pixels"):
+        return False, {"reason": "person not in the end frame"}
+    values = {"box_height": round(check["height"], 3), "cut_bottom": check["cut_bottom"], "head_in_frame": check["head_in_frame"]}
+    if dist == "far":
+        ok = c["far_box_min"] <= check["height"] <= c["far_box_max"] and not check["cut_bottom"]
+    else:
+        ok = check["cut_bottom"] and check["head_in_frame"]
+    return bool(ok), values
+
+
+def check_shot(world: World, flight: Flight, rec: SegmentRecord, cfg: dict) -> dict:
+    c = cfg["checks"]
+    out = {"index": rec.index, "primitive": rec.primitive, "shot": rec.shot,
+           "view_end": rec.view_end.key() if rec.view_end else None, "checks": {}}
+    checks = out["checks"]
+    # 1. end pose
+    target = np.array(world.cell_position(rec.person, rec.view_end))
+    end_err = float(np.linalg.norm(np.asarray(rec.end_position) - target))
+    checks["end_pose"] = {"pass": end_err <= c["end_pose_tolerance"], "error_m": round(end_err, 4)}
+    if rec.primitive == "ORBIT":
+        sweep = _sweep_deg(world, rec)
+        checks["orbit_sweep"] = {"pass": sweep >= c["orbit_min_sweep_deg"], "sweep_deg": round(sweep, 1)}
+    # frames of the shot: the photo frame for a photo, else the checked frames of the primitive
+    frames = [rec.photo_check] if rec.primitive == "TAKEPHOTO" else _frames_of(flight, rec)
+    frames = [f for f in frames if f is not None]
+    n = len(frames)
+    present = [f for f in frames if f.get("pixels")]
+    # 2. visible
+    vis = len(present) / n if n else 0.0
+    checks["visible"] = {"pass": n > 0 and vis >= c["visible_fraction"], "fraction": round(vis, 3), "frames": n}
+    # 3. centred
+    lo, hi = 0.5 - c["centred_band"] / 2, 0.5 + c["centred_band"] / 2
+    centred = sum(1 for f in present if lo <= f["centroid_x"] <= hi) / n if n else 0.0
+    checks["centred"] = {"pass": n > 0 and centred >= c["centred_fraction"], "fraction": round(centred, 3)}
+    # 4. shot size at the end view
+    end = rec.photo_check if rec.primitive == "TAKEPHOTO" else rec.end_check
+    ok, values = shot_size(end, rec.view_end.dist, cfg)
+    checks["shot_size"] = {"pass": ok, "dist": rec.view_end.dist, **values}
+    # 5. dolly zoom: the person keeps its size while the radius changes
+    if rec.primitive == "DOLLYZOOM":
+        heights = [f["height"] for f in present]
+        change = (max(heights) - min(heights)) / heights[0] if heights else float("inf")
+        radius_change = abs(rec.radii[-1] - rec.radii[0]) if len(rec.radii) >= 2 else 0.0
+        checks["dolly"] = {"pass": change < c["dolly_size_change_max"] and radius_change >= c["dolly_radius_change_min"],
+                           "size_change": round(change, 3), "radius_change_m": round(radius_change, 3)}
+    out["pass"] = all(v["pass"] for v in checks.values())
+    return out
+
+
+def run_checks(world: World, flight: Flight, cfg: dict) -> list[dict]:
+    return [check_shot(world, flight, rec, cfg) for rec in flight.segments if rec.shot is not None]

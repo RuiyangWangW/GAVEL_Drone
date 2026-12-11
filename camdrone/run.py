@@ -1,0 +1,155 @@
+"""One instruction, end to end: goal extraction, planning with verification, flight, checks.
+
+    python -m camdrone.run --instruction "Record a video orbiting me, then take a full-body photo." \
+        --scene ProcTHOR-Train-72 --placement open --seed 0 [--planner llm|mock] [--mode dynamic|kinematic] [--save-video]
+
+Writes outputs/<run_id>/result.json and llm_log.jsonl; with --save-video also onboard.mp4,
+third_person.mp4 and instruction.txt.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import time
+from importlib import metadata
+from pathlib import Path
+
+from . import feasibility
+from .config import DEFAULT, REPO, load_config
+from .goal import extract, goals_to_dict
+from .llm import LLM, ensure_server, stop_server
+from .planner import LLMPlanner, MockPlanner, plan_task
+
+
+def versions() -> dict:
+    out = {"python": sys.version.split()[0]}
+    for pkg in ("hyperdrone", "hyperlux", "numpy", "openai", "imageio"):
+        try:
+            out[pkg] = metadata.version(pkg)
+        except metadata.PackageNotFoundError:
+            out[pkg] = None
+    try:
+        commit = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        dirty = bool(subprocess.run(["git", "-C", str(REPO), "status", "--porcelain", "--untracked-files=no"],
+                                    capture_output=True, text=True).stdout.strip())
+        out["git_commit"] = commit + ("-dirty" if dirty else "")
+    except OSError:
+        out["git_commit"] = None
+    return out
+
+
+def default_run_id(instruction: str, scene: str, placement: str, seed: int) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", instruction.lower()).strip("-")[:40]
+    return f"{time.strftime('%Y%m%d-%H%M%S')}_{scene}_{placement}_s{seed}_{slug}"
+
+
+def make_controller(executor):
+    from .sim.mppi import MPPIController
+    return MPPIController(executor)
+
+
+def run(instruction: str, scene: str, placement: str, seed: int, planner: str = "llm", mode: str = "dynamic",
+        save_video: bool = False, run_id: str | None = None, cfg: dict | None = None, llm: LLM | None = None,
+        out_root: Path | None = None) -> dict:
+    from .sim.scene import ensure_world
+    cfg = cfg or load_config(DEFAULT)
+    out = (out_root or REPO / "outputs") / (run_id or default_run_id(instruction, scene, placement, seed))
+    out.mkdir(parents=True, exist_ok=True)
+    log_path = out / "llm_log.jsonl"
+    log_path.touch()
+    t0 = time.time()
+    world, wdir = ensure_world(scene, placement, seed, cfg)
+    persons = list(world.persons)
+    result = {"instruction": instruction, "scene": scene, "placement": placement, "seed": seed,
+              "planner": planner, "mode": mode, "world": str(wdir)}
+
+    # goal and plan
+    pc = cfg["planner"]
+    if planner == "llm":
+        if llm is None:
+            llm = LLM(log_path, temperature=pc["temperature"], max_tokens=pc["max_tokens"])
+        else:
+            llm.log_path = log_path
+        goals, goal_record = extract(instruction, persons, llm, retries=pc["goal_schema_retries"])
+        proposer = LLMPlanner(llm)
+    else:
+        goals, goal_record = extract(instruction, persons, None)
+        proposer = MockPlanner()
+    result["goal"] = goals_to_dict(goals)["goals"]
+    result["goal_extraction"] = goal_record
+    reachable, bfs_plan = feasibility.search(world, goals)
+    result["feasibility"] = {"reachable": reachable, "shortest_plan": bfs_plan}
+    outcome = plan_task(instruction, goals, world, proposer, max_calls=pc["max_llm_calls"], max_fixes=pc["max_model_fixes"])
+    result.update({"plan_raw": outcome.plan_raw, "plan_verified": outcome.plan_verified, "repairs": outcome.repairs,
+                   "llm_calls": outcome.llm_calls, "first_plan_valid": outcome.first_plan_valid,
+                   "planning_rounds": outcome.rounds})
+    result["planning_seconds"] = round(time.time() - t0, 2)
+
+    if outcome.status != "verified":
+        result.update(outcome="infeasible", failure=outcome.failure, checks=[], flight=None)
+    else:
+        from .sim.checks import run_checks
+        from .sim.executor import Executor
+        if save_video:
+            (out / "instruction.txt").write_text(instruction + "\n")
+        ex = Executor(world, wdir, cfg, mode=mode, save_video=save_video, out_dir=out,
+                      controller_factory=make_controller if mode == "dynamic" else None)
+        flight = ex.fly(outcome.plan_verified)
+        checks = run_checks(world, flight, cfg)
+        result["checks"] = checks
+        result["flight"] = flight.summary()
+        if flight.aborted:
+            result["outcome"] = "execution_failed"
+        elif all(c["pass"] for c in checks):
+            result["outcome"] = "success"
+        else:
+            result["outcome"] = "check_failed"
+        (out / "trace.json").write_text(json.dumps({"frames": flight.frames,
+                                                    "segments": [_segment_dict(s) for s in flight.segments]}))
+    result["versions"] = versions()
+    result["seconds"] = round(time.time() - t0, 2)
+    (out / "result.json").write_text(json.dumps(result, indent=1, default=str))
+    return result
+
+
+def _segment_dict(rec) -> dict:
+    return {"si": rec.si, "index": rec.index, "primitive": rec.primitive, "shot": rec.shot,
+            "view_start": rec.view_start.key() if rec.view_start else None,
+            "view_end": rec.view_end.key() if rec.view_end else None,
+            "frames": [rec.frame_start, rec.frame_end], "steps": [rec.step_start, rec.step_end],
+            "end_position": rec.end_position, "settled": rec.settled, "settle_seconds": rec.settle_seconds,
+            "end_check": rec.end_check, "photo_check": rec.photo_check}
+
+
+def main():
+    cfg0 = load_config(DEFAULT)
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--instruction", required=True)
+    ap.add_argument("--scene", default=cfg0["scene"]["name"])
+    ap.add_argument("--placement", default="open", choices=["open", "near_wall"])
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--planner", default="llm", choices=["llm", "mock"])
+    ap.add_argument("--mode", default="dynamic", choices=["dynamic", "kinematic"])
+    ap.add_argument("--save-video", action="store_true")
+    ap.add_argument("--run-id")
+    ap.add_argument("--config", default=str(DEFAULT))
+    args = ap.parse_args()
+    cfg = load_config(args.config)
+    started = ensure_server() if args.planner == "llm" else False
+    try:
+        result = run(args.instruction, args.scene, args.placement, args.seed, args.planner, args.mode,
+                     args.save_video, args.run_id, cfg)
+    finally:
+        if started:
+            stop_server()
+    print(json.dumps({k: result.get(k) for k in ("outcome", "plan_verified", "llm_calls", "flight")}, indent=1, default=str))
+    for c in result.get("checks", []):
+        print(c["index"], c["primitive"], "PASS" if c["pass"] else "FAIL",
+              {k: {kk: vv for kk, vv in v.items()} for k, v in c["checks"].items()})
+
+
+if __name__ == "__main__":
+    main()

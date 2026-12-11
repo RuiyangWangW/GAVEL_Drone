@@ -158,12 +158,29 @@ class Grid:
                     queue.append((a, b))
         return comp
 
+    def nearest_free(self, xy, reach: int = 2):
+        """The free node nearest a point, within `reach` nodes of the nearest node; None if there is none."""
+        i0, j0 = (int(v) for v in self.index(xy))
+        best, best_d = None, float("inf")
+        for i in range(max(0, i0 - reach), min(self.shape[0], i0 + reach + 1)):
+            for j in range(max(0, j0 - reach), min(self.shape[1], j0 + reach + 1)):
+                if self.free[i, j]:
+                    d = float(np.linalg.norm(self.position((i, j)) - np.asarray(xy, float)[:2]))
+                    if d < best_d:
+                        best, best_d = (i, j), d
+        return best
+
+    def keep_out(self, centre_xy, radius: float):
+        """Mark the nodes within `radius` of a point as not free (the person's keep-out disc)."""
+        ii, jj = np.meshgrid(np.arange(self.shape[0]), np.arange(self.shape[1]), indexing="ij")
+        xy = self.position(np.stack([ii, jj], axis=-1))
+        self.free = self.free & (np.linalg.norm(xy - np.asarray(centre_xy, float)[:2], axis=-1) >= radius)
+
     def shortest_path(self, start_xy, goal_xy) -> list | None:
-        """Shortest 8-connected path between the grid cells nearest two points (Dijkstra); list of (x, y)."""
+        """Shortest 8-connected path between the free nodes nearest two points (Dijkstra); list of (x, y)."""
         import heapq
-        s = tuple(int(v) for v in self.index(start_xy))
-        g = tuple(int(v) for v in self.index(goal_xy))
-        if not self.free[s] or not self.free[g]:
+        s, g = self.nearest_free(start_xy), self.nearest_free(goal_xy)
+        if s is None or g is None:
             return None
         dist = {s: 0.0}
         prev = {}
