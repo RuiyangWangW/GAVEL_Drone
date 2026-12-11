@@ -1,0 +1,19 @@
+# The test suite: 12 instructions, both placements, three seeds each (72 runs), no video.
+scene: ProcTHOR-Train-72    # the only one of Train-1/72/99 where a medium orbit fits in the open placement
+placements: [open, near_wall]
+seeds: [0, 1, 2]
+planner: llm
+mode: dynamic
+instructions:
+  - Take a picture of me.
+  - Take a close-up photo of me from my left.
+  - Take a full-body picture of me from behind.
+  - Get a portrait of me from above.
+  - Record a short video of me.
+  - Record a video orbiting me.
+  - Film a dolly zoom on me.
+  - Record a video that pushes in to a close-up.
+  - Record a video that rises above me.
+  - Record a video orbiting me, then take a full-body photo.
+  - Take a photo of me from the front, then record a video arcing right.
+  - Capture me from behind.

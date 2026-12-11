@@ -35,6 +35,9 @@ class Abort(Exception):
     pass
 
 
+_CHECK_RENDERERS: dict = {}
+
+
 # ----------------------------------------------------------------------------------------------------
 class CheckRenderer:
     """160x90 instance segmentation from the onboard camera: the person mask statistics per frame."""
@@ -92,7 +95,8 @@ class VideoRenderer:
         asset = assets.add_assembly(drone)
         self.r = hyperlux.HyperLux(width=self.W, height=self.H, batch_size=2, fidelity="high",
                                    cameras=(CameraSpec("camera", (RGB("rgba8"),)),),
-                                   num_overlays=1, max_overlay_instances=drone.num_parts, max_overlays_per_camera=1)
+                                   num_overlays=1, max_overlay_instances=drone.num_parts, max_overlays_per_camera=1,
+                                   motion_blur_samples=cfg["executor"]["motion_blur_samples"], dynamic_motion_blur=True)
         self.r.init(scene, asset_pool=assets)
         self.r.attach(1, 0)          # only the third-person camera sees the drone
         self.placement = self.r.spawn(0, asset, hyperlux.Pose(hyperlux.make_transform(), scale=self.rotorcraft.scale))
@@ -101,14 +105,21 @@ class VideoRenderer:
                                    fov=hfov_from_vfov(cfg["executor"]["third_person_vfov_deg"], self.W / self.H)).reshape(12)
         self.phase = np.zeros(drone.num_coordinates, np.float32)
 
-    def render(self, cam_pos, aim, vfov: float, drone_pos, drone_quat, rpm):
+    def render(self, cam_pos, aim, vfov: float, drone_pos, drone_quat, rpm, prev=None, dt: float = 0.0):
+        """Motion blur over one simulation step, as the notebook does: the shutter opens at `prev`
+        (camera position, drone position, drone orientation one step earlier) and closes now."""
         hl = self.hl
-        body = hl.make_transform(position=tuple(map(float, drone_pos)), orientation_wxyz=tuple(map(float, drone_quat)))
-        self.r.set_pose(self.placement, hl.Pose(body, scale=self.rotorcraft.scale),
-                        coordinates=self.rotorcraft.coordinates(self.phase))
-        onboard = self.r.camera(position=tuple(map(float, cam_pos)), look_at=tuple(map(float, aim)),
-                                fov=hfov_from_vfov(vfov, self.W / self.H)).reshape(12)
-        self.r.set_cameras(np.stack([onboard, self.third]).astype(np.float32))
+        prev = prev or (cam_pos, drone_pos, drone_quat)
+        pose = lambda pos, q: hl.Pose(hl.make_transform(position=tuple(map(float, pos)), orientation_wxyz=tuple(map(float, q))),
+                                      scale=self.rotorcraft.scale)
+        phase_close = self.phase + np.asarray(rpm, np.float32) * (2 * np.pi / 60) * dt
+        self.r.set_pose(self.placement, pose(prev[1], prev[2]), pose(drone_pos, drone_quat),
+                        coordinates=self.rotorcraft.coordinates(self.phase),
+                        coordinates_close=self.rotorcraft.coordinates(phase_close))
+        cam = lambda pos: self.r.camera(position=tuple(map(float, pos)), look_at=tuple(map(float, aim)),
+                                        fov=hfov_from_vfov(vfov, self.W / self.H)).reshape(12)
+        self.r.set_motion_blur_cameras(np.stack([cam(prev[0]), self.third]).astype(np.float32),
+                                       np.stack([cam(cam_pos), self.third]).astype(np.float32))
         self.r.update()
         self.r.render()
         rgb = self.r.outputs[self.RGB("rgba8")].read()[..., :3]
@@ -176,7 +187,10 @@ class Executor:
             grid.keep_out(p.position, mon["min_person_distance"] + ex["path_person_margin"])
         self.grid = grid
         self.builder = Builder(world, grid, cfg, self.dt)
-        self.check = CheckRenderer(world, cfg)
+        key = (world.scene, world.placement, world.seed)
+        if key not in _CHECK_RENDERERS:     # one per world for the life of the process (a suite reuses them)
+            _CHECK_RENDERERS[key] = CheckRenderer(world, cfg)
+        self.check = _CHECK_RENDERERS[key]
         self.video = VideoRenderer(world, cfg, self.sim) if save_video else None
         self.out_dir = out_dir
         self.controller = controller_factory(self) if (mode == "dynamic" and controller_factory) else None
@@ -251,7 +265,8 @@ class Executor:
             pp = self.world.persons[seg.person].position
             rec.radii.append(float(np.hypot(self.p[0] - pp[0], self.p[1] - pp[1])))
         if self.video is not None:
-            onboard, third = self.video.render(cam, seg.aim[j], seg.vfov[j], self.p, self.q, self.rpm())
+            prev = (self.p_prev - (0.0, 0.0, self.cfg["camera"]["mount_below_drone"]), self.p_prev, self.q_prev)
+            onboard, third = self.video.render(cam, seg.aim[j], seg.vfov[j], self.p, self.q, self.rpm(), prev, self.dt)
             self.video.advance(self.rpm(), self.k * self.dt)
             self._writer("third_person.mp4").append_data(third)
             if seg.recording:
@@ -267,6 +282,7 @@ class Executor:
 
     def _step(self, rec: SegmentRecord, seg: Segment, j: int):
         before = self.p.copy()
+        self.p_prev, self.q_prev = before, self.q.copy()
         self._advance(seg, j)
         self.steps += 1
         ref = seg.pos[j]
@@ -326,7 +342,7 @@ class Executor:
         if seg.primitive == "TAKEPHOTO":
             rec.photo_check = self.check.render(cam, seg.aim[-1], seg.vfov[-1])
             if self.video is not None:
-                onboard, _ = self.video.render(cam, seg.aim[-1], seg.vfov[-1], self.p, self.q, self.rpm())
+                onboard, _ = self.video.render(cam, seg.aim[-1], seg.vfov[-1], self.p, self.q, self.rpm(), None, self.dt)
                 w = self._writer("onboard.mp4")
                 for _ in range(int(round(self.cfg["executor"]["photo_hold"] * self.fps))):
                     w.append_data(onboard)

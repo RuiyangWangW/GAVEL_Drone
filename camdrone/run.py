@@ -107,8 +107,9 @@ def run(instruction: str, scene: str, placement: str, seed: int, planner: str = 
             result["outcome"] = "success"
         else:
             result["outcome"] = "check_failed"
-        (out / "trace.json").write_text(json.dumps({"frames": flight.frames,
-                                                    "segments": [_segment_dict(s) for s in flight.segments]}))
+        if save_video:     # a default run writes result.json and llm_log.jsonl only
+            (out / "trace.json").write_text(json.dumps({"frames": flight.frames,
+                                                        "segments": [_segment_dict(s) for s in flight.segments]}))
     result["versions"] = versions()
     result["seconds"] = round(time.time() - t0, 2)
     (out / "result.json").write_text(json.dumps(result, indent=1, default=str))

@@ -84,6 +84,7 @@ executor:
   rest_height: 0.0            # m, drone position above the pad floor when landed (not in the guide)
   path_person_margin: 0.1     # m, NAVIGATETO/LAND grid paths keep min_person_distance + this from the person (not in the guide)
   rotor_rpm_kinematic: 6000   # rpm, propeller spin drawn in kinematic mode (not in the guide)
+  motion_blur_samples: 8      # video renderer, as the HyperDrone notebook (shutter = one simulation step)
 
 monitor:
   max_tracking_error: 0.5     # m
