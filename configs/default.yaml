@@ -105,3 +105,36 @@ checks:
   dolly_size_change_max: 0.15
   dolly_radius_change_min: 0.8
   edge_margin_px: 1           # a box touching this many pixels from the border is "cut"
+
+# MPPI tracking in dynamic mode (not in the guide: the user asked for MPPI to track the offline reference
+# trajectories and correct them for obstacles). MPPI picks the position setpoints sent to RAPTOR's position
+# controller; its rollouts use a model of that closed loop identified by scripts/sysid_raptor.py.
+mppi:
+  control_every: 4            # simulation steps per MPPI update (25 Hz at dt = 10 ms)
+  horizon_s: 1.2              # s
+  samples: 256
+  noise_std: [0.12, 0.12, 0.08]   # m, setpoint perturbation per axis
+  temperature: 0.05
+  smoothing: 0.9              # low-pass on the sampled setpoint perturbations along the horizon
+  w_position: 40.0            # cost per m^2 of position error to the reference, per step
+  w_velocity: 2.0             # cost per (m/s)^2 of velocity error
+  w_terminal: 200.0           # cost per m^2 of position error at the end of the horizon
+  w_setpoint_rate: 0.5        # cost per (m/step)^2 of setpoint change
+  w_offset: 2.0               # cost per m^2 of offset from the led reference (the nominal setpoints)
+  w_obstacle: 2000.0          # cost per m^2 below obstacle_margin
+  obstacle_margin: 0.40       # m, clearance below which the obstacle cost starts
+  w_person: 2000.0            # cost per m^2 inside person_margin of the person's axis
+  person_margin: 0.95         # m
+  field_resolution: 0.10      # m, 3-D clearance field used by the obstacle cost
+  field_padding: 1.0          # m around the lattice and the pad
+  model_error_clip: 1.0       # m, RAPTOR sees the position error clipped per axis
+  model:
+    horizontal:
+      a: [2.9103754650371316, -2.8305459176181182, 0.9198107856258764]
+      b: [6.73326923734674e-05, 0.00016277174513612547, 0.00040049125683061515]
+      c: -3.1805962341646676e-07
+    vertical:
+      a: [2.8648383846372982, -2.7682881459671664, 0.902708901582685]
+      b: [0.012559112340384204, 0.00486110132015416, -0.015289342033628084]
+      c: -4.1845308008325866e-05
+  # end of model

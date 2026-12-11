@@ -165,7 +165,7 @@ class Executor:
     def __init__(self, world: World, world_dir: Path, cfg: dict, mode: str = "dynamic", save_video: bool = False,
                  out_dir: Path | None = None, controller_factory=None):
         from hyperdrone import dynamics
-        self.world, self.cfg, self.mode = world, cfg, mode
+        self.world, self.world_dir, self.cfg, self.mode = world, Path(world_dir), cfg, mode
         ex, mon = cfg["executor"], cfg["monitor"]
         self.sim = dynamics.Sim(1, parameters={"dynamics": {"dynamics": {"model": "x500"}}}, control="position", device="cpu")
         self.dt = float(self.sim.dt)
