@@ -1,0 +1,436 @@
+{
+ "scene": "hand-made",
+ "placement": "open",
+ "seed": 0,
+ "rooms": [
+  "house"
+ ],
+ "room_connect": [],
+ "start_pad": [
+  4.0,
+  0.0,
+  0.0
+ ],
+ "lattice": {
+  "dist_radius": {
+   "close": 1.0,
+   "medium": 2.0,
+   "far": 3.0
+  },
+  "side_azimuth_deg": {
+   "front": 0,
+   "left": 90,
+   "back": 180,
+   "right": 270
+  },
+  "level_height": {
+   "low": 0.6,
+   "eye": 1.5,
+   "high": 2.2
+  },
+  "aim_fraction": {
+   "close": 0.92,
+   "medium": 0.72,
+   "far": 0.5
+  },
+  "body_point_fraction": {
+   "head": 0.92,
+   "chest": 0.72,
+   "hips": 0.53
+  }
+ },
+ "persons": {
+  "person_1": {
+   "room": "house",
+   "position": [
+    0.0,
+    0.0
+   ],
+   "floor_z": 0.0,
+   "yaw": 0.0,
+   "height": 1.7,
+   "instance_range": [
+    100,
+    101
+   ],
+   "free": {
+    "close,front,low": true,
+    "close,front,eye": true,
+    "close,front,high": true,
+    "close,left,low": true,
+    "close,left,eye": true,
+    "close,left,high": true,
+    "close,back,low": true,
+    "close,back,eye": true,
+    "close,back,high": true,
+    "close,right,low": true,
+    "close,right,eye": true,
+    "close,right,high": true,
+    "medium,front,low": true,
+    "medium,front,eye": true,
+    "medium,front,high": true,
+    "medium,left,low": true,
+    "medium,left,eye": true,
+    "medium,left,high": true,
+    "medium,back,low": true,
+    "medium,back,eye": true,
+    "medium,back,high": true,
+    "medium,right,low": true,
+    "medium,right,eye": true,
+    "medium,right,high": true,
+    "far,front,low": true,
+    "far,front,eye": true,
+    "far,front,high": true,
+    "far,left,low": true,
+    "far,left,eye": true,
+    "far,left,high": true,
+    "far,back,low": true,
+    "far,back,eye": true,
+    "far,back,high": true,
+    "far,right,low": true,
+    "far,right,eye": true,
+    "far,right,high": true
+   },
+   "clear": [
+    [
+     "close,back,eye",
+     "close,back,high"
+    ],
+    [
+     "close,back,eye",
+     "close,back,low"
+    ],
+    [
+     "close,back,eye",
+     "close,left,eye"
+    ],
+    [
+     "close,back,eye",
+     "close,right,eye"
+    ],
+    [
+     "close,back,eye",
+     "medium,back,eye"
+    ],
+    [
+     "close,back,high",
+     "close,left,high"
+    ],
+    [
+     "close,back,high",
+     "close,right,high"
+    ],
+    [
+     "close,back,high",
+     "medium,back,high"
+    ],
+    [
+     "close,back,low",
+     "close,left,low"
+    ],
+    [
+     "close,back,low",
+     "close,right,low"
+    ],
+    [
+     "close,back,low",
+     "medium,back,low"
+    ],
+    [
+     "close,front,eye",
+     "close,front,high"
+    ],
+    [
+     "close,front,eye",
+     "close,front,low"
+    ],
+    [
+     "close,front,eye",
+     "close,left,eye"
+    ],
+    [
+     "close,front,eye",
+     "close,right,eye"
+    ],
+    [
+     "close,front,eye",
+     "medium,front,eye"
+    ],
+    [
+     "close,front,high",
+     "close,left,high"
+    ],
+    [
+     "close,front,high",
+     "close,right,high"
+    ],
+    [
+     "close,front,high",
+     "medium,front,high"
+    ],
+    [
+     "close,front,low",
+     "close,left,low"
+    ],
+    [
+     "close,front,low",
+     "close,right,low"
+    ],
+    [
+     "close,front,low",
+     "medium,front,low"
+    ],
+    [
+     "close,left,eye",
+     "close,left,high"
+    ],
+    [
+     "close,left,eye",
+     "close,left,low"
+    ],
+    [
+     "close,left,eye",
+     "medium,left,eye"
+    ],
+    [
+     "close,left,high",
+     "medium,left,high"
+    ],
+    [
+     "close,left,low",
+     "medium,left,low"
+    ],
+    [
+     "close,right,eye",
+     "close,right,high"
+    ],
+    [
+     "close,right,eye",
+     "close,right,low"
+    ],
+    [
+     "close,right,eye",
+     "medium,right,eye"
+    ],
+    [
+     "close,right,high",
+     "medium,right,high"
+    ],
+    [
+     "close,right,low",
+     "medium,right,low"
+    ],
+    [
+     "far,back,eye",
+     "far,back,high"
+    ],
+    [
+     "far,back,eye",
+     "far,back,low"
+    ],
+    [
+     "far,back,eye",
+     "far,left,eye"
+    ],
+    [
+     "far,back,eye",
+     "far,right,eye"
+    ],
+    [
+     "far,back,eye",
+     "medium,back,eye"
+    ],
+    [
+     "far,back,high",
+     "far,left,high"
+    ],
+    [
+     "far,back,high",
+     "far,right,high"
+    ],
+    [
+     "far,back,high",
+     "medium,back,high"
+    ],
+    [
+     "far,back,low",
+     "far,left,low"
+    ],
+    [
+     "far,back,low",
+     "far,right,low"
+    ],
+    [
+     "far,back,low",
+     "medium,back,low"
+    ],
+    [
+     "far,front,eye",
+     "far,front,high"
+    ],
+    [
+     "far,front,eye",
+     "far,front,low"
+    ],
+    [
+     "far,front,eye",
+     "far,left,eye"
+    ],
+    [
+     "far,front,eye",
+     "far,right,eye"
+    ],
+    [
+     "far,front,eye",
+     "medium,front,eye"
+    ],
+    [
+     "far,front,high",
+     "far,left,high"
+    ],
+    [
+     "far,front,high",
+     "far,right,high"
+    ],
+    [
+     "far,front,high",
+     "medium,front,high"
+    ],
+    [
+     "far,front,low",
+     "far,left,low"
+    ],
+    [
+     "far,front,low",
+     "far,right,low"
+    ],
+    [
+     "far,front,low",
+     "medium,front,low"
+    ],
+    [
+     "far,left,eye",
+     "far,left,high"
+    ],
+    [
+     "far,left,eye",
+     "far,left,low"
+    ],
+    [
+     "far,left,eye",
+     "medium,left,eye"
+    ],
+    [
+     "far,left,high",
+     "medium,left,high"
+    ],
+    [
+     "far,left,low",
+     "medium,left,low"
+    ],
+    [
+     "far,right,eye",
+     "far,right,high"
+    ],
+    [
+     "far,right,eye",
+     "far,right,low"
+    ],
+    [
+     "far,right,eye",
+     "medium,right,eye"
+    ],
+    [
+     "far,right,high",
+     "medium,right,high"
+    ],
+    [
+     "far,right,low",
+     "medium,right,low"
+    ],
+    [
+     "medium,back,eye",
+     "medium,back,high"
+    ],
+    [
+     "medium,back,eye",
+     "medium,back,low"
+    ],
+    [
+     "medium,back,eye",
+     "medium,left,eye"
+    ],
+    [
+     "medium,back,eye",
+     "medium,right,eye"
+    ],
+    [
+     "medium,back,high",
+     "medium,left,high"
+    ],
+    [
+     "medium,back,high",
+     "medium,right,high"
+    ],
+    [
+     "medium,back,low",
+     "medium,left,low"
+    ],
+    [
+     "medium,back,low",
+     "medium,right,low"
+    ],
+    [
+     "medium,front,eye",
+     "medium,front,high"
+    ],
+    [
+     "medium,front,eye",
+     "medium,front,low"
+    ],
+    [
+     "medium,front,eye",
+     "medium,left,eye"
+    ],
+    [
+     "medium,front,eye",
+     "medium,right,eye"
+    ],
+    [
+     "medium,front,high",
+     "medium,left,high"
+    ],
+    [
+     "medium,front,high",
+     "medium,right,high"
+    ],
+    [
+     "medium,front,low",
+     "medium,left,low"
+    ],
+    [
+     "medium,front,low",
+     "medium,right,low"
+    ],
+    [
+     "medium,left,eye",
+     "medium,left,high"
+    ],
+    [
+     "medium,left,eye",
+     "medium,left,low"
+    ],
+    [
+     "medium,right,eye",
+     "medium,right,high"
+    ],
+    [
+     "medium,right,eye",
+     "medium,right,low"
+    ]
+   ],
+   "home": "medium,front,eye"
+  }
+ },
+ "extra": {}
+}

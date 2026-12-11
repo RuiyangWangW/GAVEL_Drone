@@ -1,0 +1,93 @@
+# Every number the pipeline uses. Values are the implementation guide's unless a comment says otherwise.
+
+lattice:
+  dist_radius: {close: 1.0, medium: 2.0, far: 3.0}              # m, horizontal distance to the person's axis
+  side_azimuth_deg: {front: 0, left: 90, back: 180, right: 270}   # counter-clockwise from the person's facing direction
+  level_height: {low: 0.6, eye: 1.5, high: 2.2}                 # m above the floor
+  # Aim point per dist as a fraction of the person's height: head, chest, mid-body.
+  aim_fraction: {close: 0.92, medium: 0.72, far: 0.5}
+  # Body points tested for visibility (fraction of the person's height): head, chest, hips.
+  body_point_fraction: {head: 0.92, chest: 0.72, hips: 0.53}
+  # Low ceilings: high becomes ceiling - margin, but not below the floor value.
+  high_ceiling_margin: 0.5
+  high_min_height: 1.9
+
+camera:
+  vfov_deg: 40.0              # vertical field of view of the onboard camera
+  mount_below_drone: 0.10     # m, the gimbal camera hangs this far below the drone's position
+
+affordance:
+  min_clearance: 0.45         # m, drone clearance at a cell, along a segment and on the grid
+  min_visible_body_points: 2  # of head, chest, hips
+  segment_step: 0.1           # m, sample spacing along a reference segment
+  grid_resolution: 0.25       # m, 2-D clearance grid at eye height
+  visibility_image: 32        # px, square instance-segmentation image for one visibility test
+  visibility_fov_deg: 10.0    # horizontal fov of that image; the centre pixel decides (not in the guide)
+  num_probes: 1024            # clearance rays per point over the full sphere (not in the guide)
+  probe_batch: 256            # points per geometry render (not in the guide)
+  ring_half_angle_deg: 8.0    # probe rays within this angle of horizontal count as horizontal (not in the guide)
+
+scene:
+  name: ProcTHOR-Train-72               # suite scene: the only one of Train-1/72/99 with room for a medium orbit (not in the guide)
+  freespace_candidates: 200
+  freespace_min_clearance: 0.6          # hyperlux FreeSpace table (not in the guide)
+  freespace_table_size: 400
+  freespace_max_tested: 20000
+  open_clearance_height: 1.5            # m, height at which placement clearance is measured
+  near_wall_distance: [0.8, 1.2]        # m, distance to the nearest wall/object for near_wall
+  start_pad_min_distance: 3.0           # m from the person
+  third_person_height: 2.3              # m above the floor
+  person_height: 1.7                    # m, target height of the human model
+  facing_window_deg: 30.0               # the person faces the direction whose +-window is most open (not in the guide)
+  pad_column_heights: [0.3, 0.8, 1.5]   # m, take-off column clearance tested at these heights (not in the guide)
+  third_person_min_distance: 2.0        # m from the person (not in the guide)
+  third_person_max_distance: 6.0
+
+planner:
+  max_llm_calls: 5
+  max_model_fixes: 20
+  temperature: 0.0
+  max_tokens: 2048
+  goal_schema_retries: 1
+
+trajectories:
+  radial_speed: 0.4           # PUSHIN, PULLOUT, DOLLYZOOM, m/s
+  radial_min_duration: 2.0    # s
+  arc_speed: 0.5              # ARCLEFT, ARCRIGHT, ORBIT, m/s along the arc
+  vertical_speed: 0.3         # RISE, LOWER, m/s
+  hold_duration: 3.0          # s
+  takeoff_speed: 0.5          # m/s
+  navigate_speed: 0.8         # m/s
+  land_horizontal_speed: 0.8  # m/s
+  land_vertical_speed: 0.3    # m/s
+  turn_rate_deg: 90.0         # deg/s, yaw turn at the end of NAVIGATETO and at the start of LAND (not in the guide)
+
+executor:
+  video_fps: 25               # render every k = round(1 / (25 dt)) steps
+  check_every: 5              # the check renderer renders every fifth video frame
+  check_size: [160, 90]
+  video_size: [960, 540]
+  third_person_vfov_deg: 60.0 # not in the guide
+  settle_position: 0.10       # m
+  settle_speed: 0.10          # m/s
+  settle_time: 0.5            # s
+  settle_timeout: 5.0         # s
+  dolly_lens_ease: 1.5        # s, lens reset when recording continues after DOLLYZOOM
+  photo_hold: 1.5             # s each photo is held in onboard.mp4
+  photo_settle: 0.5           # s of settled hover before the photo frame is taken (not in the guide)
+
+monitor:
+  max_tracking_error: 0.5     # m
+  min_person_distance: 0.8    # m from the person's vertical axis
+
+checks:
+  end_pose_tolerance: 0.15    # m
+  orbit_min_sweep_deg: 350.0
+  visible_fraction: 0.95
+  centred_band: 0.60          # central share of the frame width
+  centred_fraction: 0.90
+  far_box_min: 0.50           # of frame height
+  far_box_max: 0.98
+  dolly_size_change_max: 0.15
+  dolly_radius_change_min: 0.8
+  edge_margin_px: 1           # a box touching this many pixels from the border is "cut"

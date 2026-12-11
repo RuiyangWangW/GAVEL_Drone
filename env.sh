@@ -20,6 +20,6 @@ export HYPERLUX_BACKEND=${HYPERLUX_BACKEND:-OPTIX}
 if [ -f "$CAMDRONE_REPO/.venv/bin/activate" ]; then
   . "$CAMDRONE_REPO/.venv/bin/activate"
 fi
-# LLM endpoint (Qwen3.8-27B served by vLLM, see scripts/serve_llm.sh).
+# LLM endpoint (Qwen3.8-27B served by vLLM, started and stopped by scripts/llm_server.sh).
 export CAMDRONE_LLM_BASE_URL=${CAMDRONE_LLM_BASE_URL:-http://127.0.0.1:18766/v1}
 export CAMDRONE_LLM_MODEL=${CAMDRONE_LLM_MODEL:-qwen3.8-27b}
