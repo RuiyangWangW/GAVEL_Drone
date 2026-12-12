@@ -20,7 +20,7 @@
 - **Suggested citation (from the repo README):** M. Gonzalez-Franco et al., "The Rocketbox library
   and the utility of freely available rigged avatars", Frontiers in Virtual Reality, 2020,
   DOI 10.3389/frvir.2020.561558.
-- **Download date:** 2026-12-11
+- **Download date:** 2026-12-11 (the activities' animations: see below)
 
 ### Files downloaded
 
@@ -103,6 +103,40 @@ exporter "Khronos glTF Blender I/O" 4.5.49. The scripts are outside the repo in
   GLB. Each uses an orthographic camera and shows a 0.5 m checker floor at z = 0, a red bar
   along +X and a green bar along +Y. "front" is seen from +X, "left" from +Y, "back" from -X
   and "right" from -Y.
+
+## Activities (`assets/person/`): animations played on the spot
+
+- **Source:** the same repository, revision and MIT licence as above: Rocketbox animations from
+  `Assets/Animations/all_animations_max_motextr_static/` (root motion removed, so the body stays on its spot),
+  downloaded 2026-12-11. Each git blob SHA-1 was checked against the repo tree.
+
+| Activity | Clip | git blob SHA-1 |
+|---|---|---|
+| `wave` | [m_wave_01.max.fbx](https://raw.githubusercontent.com/microsoft/Microsoft-Rocketbox/0943055db6ec570bcef9f2c8b41c9e5467c808f9/Assets/Animations/all_animations_max_motextr_static/m_wave_01.max.fbx) | 596c54bca6824ce663ac4239096b4c430b4e3d0b |
+| `dance` | [m_dancing_cool.max.fbx](https://raw.githubusercontent.com/microsoft/Microsoft-Rocketbox/0943055db6ec570bcef9f2c8b41c9e5467c808f9/Assets/Animations/all_animations_max_motextr_static/m_dancing_cool.max.fbx) | 31c669cbef9979bbda9e27ed0fe1d80e3c638a0c |
+| `cheer` | [m_cheer_01.max.fbx](https://raw.githubusercontent.com/microsoft/Microsoft-Rocketbox/0943055db6ec570bcef9f2c8b41c9e5467c808f9/Assets/Animations/all_animations_max_motextr_static/m_cheer_01.max.fbx) | 09d873e9b106d88889f2800a4b535865fc762393 |
+| `clap` | [m_claphands_01.max.fbx](https://raw.githubusercontent.com/microsoft/Microsoft-Rocketbox/0943055db6ec570bcef9f2c8b41c9e5467c808f9/Assets/Animations/all_animations_max_motextr_static/m_claphands_01.max.fbx) | 8dfc26752487942f3e1c2198aec0b7f2cf2488b5 |
+| `stretch` | [m_idle_stretch_arms_01.max.fbx](https://raw.githubusercontent.com/microsoft/Microsoft-Rocketbox/0943055db6ec570bcef9f2c8b41c9e5467c808f9/Assets/Animations/all_animations_max_motextr_static/m_idle_stretch_arms_01.max.fbx) | 713ec26fcaf817305704647b0f051452f0fc72ee |
+| `phone` | [m_cell_phone_talk_01.max.fbx](https://raw.githubusercontent.com/microsoft/Microsoft-Rocketbox/0943055db6ec570bcef9f2c8b41c9e5467c808f9/Assets/Animations/all_animations_max_motextr_static/m_cell_phone_talk_01.max.fbx) | 038146e7c798e69bd3b467d973c3798223d13c38 |
+| `talk` | [m_gestic_talk_excited_01.max.fbx](https://raw.githubusercontent.com/microsoft/Microsoft-Rocketbox/0943055db6ec570bcef9f2c8b41c9e5467c808f9/Assets/Animations/all_animations_max_motextr_static/m_gestic_talk_excited_01.max.fbx) | 5a4cc0fccfa721a96d35bda2baa8f195e5d1054e |
+| `sit` | [m_sit_chair_idle_look_around.max.fbx](https://raw.githubusercontent.com/microsoft/Microsoft-Rocketbox/0943055db6ec570bcef9f2c8b41c9e5467c808f9/Assets/Animations/all_animations_max_motextr_static/m_sit_chair_idle_look_around.max.fbx) | 6150958de781ee7dc33597fdb0727eefaa730bc7 |
+| `sit_wave` | `sit`'s first frame, with the right arm from `wave` | (the two clips above) |
+
+- **Build:** `assets/person/build_activities.py` (Blender 4.5.4 as a Python module, as above), run once:
+  - each clip is retargeted to `Male_Adult_06` as in step 3 above (world rotations of every bone), and the
+    pelvis also follows the clip's pelvis position, scaled by the leg-length ratio 1.0093 of the standing idle
+    clip (without it a seated pose keeps standing hip height);
+  - `sit_wave` holds `sit`'s first frame and takes the right arm (the clavicle and the bones below it) from
+    `m_wave_01`, turned to the seated clip's facing: a seated person raising one hand and waving;
+  - every second frame (15 fps) is kept; the clips loop (the last frame repeats the first);
+  - for each kept frame it stores one 3x4 skin matrix per bone, with the normalisation folded in: facing +x,
+    the frame-0 pelvis above the origin, the frame-0 soles at z = 0, scale 0.9304 (the standing avatar's);
+  - `skin.npz` holds the avatar's rest vertices, its four strongest bone weights per vertex, its triangles,
+    and the skin matrices of the pose `human.glb` was built from (idle frame 1, normalised as above).
+- **Use:** `camdrone/sim/person.py` skins the frames (linear blend skinning; it reproduces Blender's armature
+  deformation to below 0.01 mm), maps them onto `human.glb`'s vertices and writes one GLB per activity with
+  one mesh per frame that reuses `human.glb`'s materials, with its textures scaled to 256x256: hyperlux keeps a
+  copy of the textures for every frame (cached in `outputs/cache/person/`).
 
 ## Licence text (MIT)
 

@@ -75,13 +75,22 @@ def check_shot(world: World, flight: Flight, rec: SegmentRecord, cfg: dict) -> d
     checks["shot_size"] = {"pass": ok, "dist": rec.view_end.dist, **values}
     # 5. dolly zoom: the person keeps its size while the radius changes
     if rec.primitive == "DOLLYZOOM":
-        heights = [f["height"] for f in present]
-        change = (max(heights) - min(heights)) / heights[0] if heights else float("inf")
-        radius_change = abs(rec.radii[-1] - rec.radii[0]) if len(rec.radii) >= 2 else 0.0
-        checks["dolly"] = {"pass": change < c["dolly_size_change_max"] and radius_change >= c["dolly_radius_change_min"],
-                           "size_change": round(change, 3), "radius_change_m": round(radius_change, 3)}
+        checks["dolly"] = dolly(present, rec.radii, cfg)
     out["pass"] = all(v["pass"] for v in checks.values())
     return out
+
+
+def dolly(frames: list, radii: list, cfg: dict) -> dict:
+    """The person keeps its size while the radius changes. The size is the projected whole body, as for shot
+    size (furniture hiding the legs changes the visible box as the drone moves; the user's choice); the
+    visible box's change is recorded too."""
+    c = cfg["checks"]
+    change = lambda h: (max(h) - min(h)) / h[0] if h else float("inf")
+    size = change([f["body_height"] for f in frames])
+    radius_change = abs(radii[-1] - radii[0]) if len(radii) >= 2 else 0.0
+    return {"pass": size < c["dolly_size_change_max"] and radius_change >= c["dolly_radius_change_min"],
+            "size_change": round(size, 3), "radius_change_m": round(radius_change, 3),
+            "visible_size_change": round(change([f["height"] for f in frames]), 3)}
 
 
 def run_checks(world: World, flight: Flight, cfg: dict) -> list[dict]:

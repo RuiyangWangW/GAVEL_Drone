@@ -1,6 +1,6 @@
 """Shot size on the projected whole body: furniture may hide the legs, not the head."""
 from camdrone.config import load_config
-from camdrone.sim.checks import shot_size
+from camdrone.sim.checks import dolly, shot_size
 
 CFG = load_config()
 
@@ -47,3 +47,17 @@ def test_visible_top_above_the_projected_head_passes():
 def test_person_not_in_frame_fails():
     ok, values = shot_size({"pixels": 0}, "medium", CFG)
     assert not ok and "reason" in values
+
+
+def test_dolly_size_is_the_projected_body():
+    """A table hides more of the legs as the drone backs off: the visible box shrinks by 20%, the body keeps
+    its projected size; the radius changes by 1 m."""
+    frames = [frame(10, 70 - k, 10, 79) for k in range(0, 13, 3)]
+    d = dolly(frames, [2.0, 2.5, 3.0], CFG)
+    assert d["pass"] and d["size_change"] == 0.0 and d["visible_size_change"] > 0.15
+
+
+def test_dolly_whose_body_grows_fails():
+    frames = [frame(10, 79, 10, 79), frame(5, 85, 5, 85)]          # the drone lagged behind the lens
+    assert not dolly(frames, [2.0, 3.0], CFG)["pass"]
+    assert not dolly([frame(10, 79, 10, 79)] * 2, [2.0, 2.5], CFG)["pass"]   # 0.5 m: not a dolly

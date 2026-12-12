@@ -54,7 +54,7 @@ def make_controller(executor):
 
 def run(instruction: str, scene: str, placement: str, seed: int, planner: str = "llm", mode: str = "dynamic",
         save_video: bool = False, run_id: str | None = None, cfg: dict | None = None, llm: LLM | None = None,
-        out_root: Path | None = None, expected_goals: list | None = None) -> dict:
+        out_root: Path | None = None, expected_goals: list | None = None, activity: str = "stand") -> dict:
     from .sim.scene import ensure_world
     cfg = cfg or load_config(DEFAULT)
     out = (out_root or REPO / "outputs") / (run_id or default_run_id(instruction, scene, placement, seed))
@@ -62,9 +62,9 @@ def run(instruction: str, scene: str, placement: str, seed: int, planner: str = 
     log_path = out / "llm_log.jsonl"
     log_path.write_text("")
     t0 = time.time()
-    world, wdir = ensure_world(scene, placement, seed, cfg)
+    world, wdir = ensure_world(scene, placement, seed, cfg, activity)
     persons = list(world.persons)
-    result = {"instruction": instruction, "scene": scene, "placement": placement, "seed": seed,
+    result = {"instruction": instruction, "scene": scene, "placement": placement, "seed": seed, "activity": activity,
               "planner": planner, "mode": mode, "world": str(wdir)}
 
     # goal and plan
@@ -128,7 +128,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--instruction", required=True)
     ap.add_argument("--scene", default=cfg0["scene"]["name"])
-    ap.add_argument("--placement", default="open", choices=["open", "near_wall"])
+    ap.add_argument("--placement", default="open", choices=["open", "near_wall", "seat"])
+    ap.add_argument("--activity", default="stand", help="stand, or one of assets/person/<activity>.npz (seated ones take --placement seat)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--planner", default="llm", choices=["llm", "mock"])
     ap.add_argument("--mode", default="dynamic", choices=["dynamic", "kinematic"])
@@ -140,7 +141,7 @@ def main():
     started = ensure_server() if args.planner == "llm" else False
     try:
         result = run(args.instruction, args.scene, args.placement, args.seed, args.planner, args.mode,
-                     args.save_video, args.run_id, cfg)
+                     args.save_video, args.run_id, cfg, activity=args.activity)
     finally:
         if started:
             stop_server()

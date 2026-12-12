@@ -174,6 +174,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--suite", default=str(REPO / "configs" / "suite.yaml"))
     ap.add_argument("--scene")
+    ap.add_argument("--activity")
     ap.add_argument("--planner")
     ap.add_argument("--mode")
     ap.add_argument("--name", default=None)
@@ -183,8 +184,10 @@ def main():
     suite["planner"] = args.planner or suite.get("planner", "llm")
     suite["mode"] = args.mode or suite.get("mode", "dynamic")
     suite["scene"] = args.scene or suite["scene"]
+    suite["activity"] = args.activity or suite.get("activity", "stand")
     cfg = load_config(args.config)
-    name = args.name or "_".join([Path(args.suite).stem, *([args.scene] if args.scene else []), suite["planner"], suite["mode"]])
+    name = args.name or "_".join([Path(args.suite).stem, *([args.scene] if args.scene else []),
+                                  *([suite["activity"]] if suite["activity"] != "stand" else []), suite["planner"], suite["mode"]])
     out = REPO / "outputs" / "eval" / name
     out.mkdir(parents=True, exist_ok=True)
     results_path = out / "results.jsonl"
@@ -209,7 +212,8 @@ def main():
             t0 = time.time()
             try:
                 r = run(text, suite["scene"], p, s, suite["planner"], suite["mode"], save_video=False,
-                        run_id=f"eval/{name}/runs/{key}", cfg=cfg, llm=llm, expected_goals=c["expected"])
+                        run_id=f"eval/{name}/runs/{key}", cfg=cfg, llm=llm, expected_goals=c["expected"],
+                        activity=suite["activity"])
             except Exception as e:
                 r = {"instruction": text, "scene": suite["scene"], "placement": p, "seed": s, "outcome": "error",
                      "error": f"{type(e).__name__}: {e}", "traceback": traceback.format_exc()}

@@ -1,8 +1,9 @@
 """Scene setup: load the house, place the person, compute the affordances, write world.json.
 
-    python -m camdrone.sim.scene --scene ProcTHOR-Train-72 --placement open --seed 0
+    python -m camdrone.sim.scene --scene ProcTHOR-Train-72 --placement open --seed 0 [--activity dance]
 
-Runs once per (scene, placement, seed); the result is cached under outputs/worlds/.
+Runs once per (scene, placement, seed, activity); the result is cached under outputs/worlds/. A seated activity
+takes the placement "seat": the person sits on a chair or sofa of the scene.
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ import numpy as np
 
 from ..config import load_config
 from ..world import ALL_VIEWS, LEVELS, Person, View, World, lattice_from_config, neighbours, pair_key, pick_home
+from . import person as person_mod
 from .affordance import Geometry, Grid, person_keep_out
 
 REPO = Path(__file__).resolve().parents[2]
@@ -49,9 +51,14 @@ def load_house(name: str, fidelity: str = "high"):
     return hyperlux.load_scene(reference, fidelity=fidelity, preserve_instances=True)
 
 
-def person_assembly(fidelity: str = "high"):
-    """(assembly, description). The GLB faces +x with its feet at z=0 (assets/SOURCES.md)."""
+def person_assembly(fidelity: str = "high", activity: str = person_mod.STAND):
+    """(assembly, description). The GLB faces +x with its feet at z=0 (assets/SOURCES.md). An activity gives
+    its frame 0: the static body the world is computed with."""
     import hyperlux
+    if activity != person_mod.STAND:
+        act = person_mod.load(activity)
+        return (hyperlux.load_assembly(str(act.glb(first_only=True)), fidelity=fidelity),
+                f"assets/human.glb posed by assets/person/{activity}.npz ({act.frames} frames at {act.fps:g} fps, frame 0 here)")
     if HUMAN_GLB.exists():
         return hyperlux.load_assembly(str(HUMAN_GLB), fidelity=fidelity), "assets/human.glb (Microsoft Rocketbox Male_Adult_06, MIT)"
     assembly = hyperlux.ObjectAssembly()
@@ -68,11 +75,17 @@ def add_person(scene, world: World, person_id: str = "person_1", fidelity: str =
     """Add the person to a loaded house (before renderer.init); returns the instance id range [n0, n1)."""
     import hyperlux
     p = world.persons[person_id]
-    assembly, _ = person_assembly(fidelity)
+    assembly, _ = person_assembly(fidelity, p.activity)
     n0 = scene.num_instances
-    scene.add_assembly(assembly, hyperlux.make_transform(position=(p.position[0], p.position[1], p.floor_z),
-                                                        orientation_wxyz=yaw_quaternion(p.yaw)))
+    scene.add_assembly(assembly, person_transform(p))
     return n0, scene.num_instances
+
+
+def person_transform(p):
+    """The person's pose in the world: the body's origin (below the pelvis, at the soles) and its facing."""
+    import hyperlux
+    return hyperlux.make_transform(position=(p.position[0], p.position[1], p.floor_z + p.z_offset),
+                                   orientation_wxyz=yaw_quaternion(p.yaw))
 
 
 def _open_yaw(dists: np.ndarray, yaws: np.ndarray, window_deg: float) -> float:
@@ -143,6 +156,105 @@ def choose_placement(geo: Geometry, scene, placement: str, seed: int, cfg: dict)
     yaw = _open_yaw(ring[k], ring_yaw, sc["facing_window_deg"])
     return {"xy": xy[k].tolist(), "floor_z": float(floor_z[k]), "yaw": yaw, "horizontal_clearance": float(hclear[k]),
             "candidates": int(len(xy)), "candidate_clearance_max": float(hclear.max())}
+
+
+def seat_candidates(xy: np.ndarray, height: np.ndarray, inst: np.ndarray, seat_ids, sc: dict) -> list[dict]:
+    """Seats in a top-down map: xy (N, 2) of rays cast straight down, the height above the floor (N,) and the
+    instance (N,) of what each hit first. A seat has a seat surface (heights in seat_band) and a backrest (at
+    least seat_backrest_min above it); it faces from the backrest's centre to the seat's centre. `back` is how
+    far in front of the seat's centre the backrest's front edge is (negative: behind), `front` the seat's front
+    edge, both along the facing; `width` is across it."""
+    out = []
+    lo, hi = sc["seat_band"]
+    for i in seat_ids:
+        m = inst == i
+        p, h = xy[m], height[m]
+        band = (h > lo) & (h < hi)
+        if band.sum() < sc["seat_min_pixels"]:
+            continue
+        seat_h = float(np.median(h[band]))
+        back = h > seat_h + sc["seat_backrest_min"]
+        if back.sum() < sc["seat_min_pixels"] // 4:
+            continue
+        cs, cb = p[band].mean(0), p[back].mean(0)
+        f = (cs - cb) / np.linalg.norm(cs - cb)
+        side = np.array([-f[1], f[0]])
+        rel = p[band] - cs
+        out.append({"instance": int(i), "height": seat_h, "centre": cs, "facing": f,
+                    "back": float(((p[back] - cs) @ f).max()), "front": float((rel @ f).max()),
+                    "width": float(np.ptp(rel @ side))})
+    return out
+
+
+def toes_on_floor(toes: np.ndarray, height_map: np.ndarray, origin, res: float, tolerance: float,
+                  blocked_max: float) -> bool:
+    """toes: (N, 3) world points of the front half of the feet (z above the floor). The top-down map (heights above
+    the floor on a grid starting at origin) must show nothing higher than the point, give or take tolerance (a
+    rug), under all but a share blocked_max of them."""
+    ij = np.round((toes[:, :2] - np.asarray(origin)) / res).astype(int)
+    if (ij < 0).any() or (ij >= height_map.shape).any():
+        return False
+    blocked = height_map[ij[:, 0], ij[:, 1]] >= toes[:, 2] + tolerance
+    return bool(blocked.mean() <= blocked_max)
+
+
+def choose_seat(geo: Geometry, scene, seed: int, cfg: dict, act) -> dict:
+    """The seat the seated activity sits on: among the chairs and sofas whose seat height suits the pose, with
+    room for the thighs in front of the backrest, for the body across and with open floor under the front half of
+    the feet (a seat may overhang the heels; an ottoman, a stool, a desk or the seat's own chaise covers the toes),
+    the one with the most open space in front of the person at seated eye height (the seed picks the next ones). The
+    pelvis goes where the pose's back meets the backrest. On a seat lower than the pose's the body is lowered by
+    the difference; on a higher one it sinks into the cushion and the feet stay on the floor."""
+    sc = cfg["scene"]
+    b = geo.bounds
+    lo, hi = b["center"] - b["half_extent"], b["center"] + b["half_extent"]
+    res = sc["seat_map_resolution"]
+    gx, gy = np.meshgrid(np.arange(lo[0], hi[0], res), np.arange(lo[1], hi[1], res), indexing="ij")
+    xy = np.column_stack([gx.ravel(), gy.ravel()])
+    top = lo[2] + sc["seat_map_height"]
+    d, inst = geo.vertical(np.column_stack([xy, np.full(len(xy), top)]), -1)
+    hit = np.isfinite(d)
+    z = np.round(top - d[hit], 2)
+    heights, counts = np.unique(z, return_counts=True)
+    floor = float(heights[np.argmax(counts)])                  # most of the map is floor
+    height = np.where(hit, top - d - floor, np.inf)
+    classes = scene.segmentation_classes
+    ids = [i for i in range(scene.num_instances)
+           if classes.get(scene.object_segmentation_class(scene.instance_object(i))) in sc["seat_classes"]]
+    found = seat_candidates(xy, height, inst, ids, sc)
+    body = person_mod.skin_vertices(act.skin[0])
+    feet = body[body[:, 2] < sc["seat_feet_height"]]
+    toes = feet[feet[:, 0] >= np.median(feet[:, 0])]          # the front half of the feet (the pose faces +x)
+    good = []
+    for c in found:
+        lift = c["height"] - act.seat_height
+        if (not sc["seat_lift_range"][0] <= lift <= sc["seat_lift_range"][1]
+                or c["front"] - c["back"] < sc["seat_min_depth"] or c["width"] < sc["seat_min_width"]):
+            continue
+        pelvis = c["centre"] + c["facing"] * (c["back"] + act.back_offset)
+        yaw = math.atan2(c["facing"][1], c["facing"][0])
+        rot = np.array([[math.cos(yaw), -math.sin(yaw)], [math.sin(yaw), math.cos(yaw)]])
+        z_offset = min(lift, 0.0)
+        world_toes = np.column_stack([toes[:, :2] @ rot.T + pelvis, toes[:, 2] + z_offset])
+        if not toes_on_floor(world_toes, height.reshape(gx.shape), lo[:2], res, sc["seat_toe_tolerance"],
+                             sc["seat_toes_blocked_max"]):
+            continue
+        good.append({**c, "z_offset": z_offset, "pelvis": pelvis})
+    if not good:
+        raise RuntimeError(f"no seat fits the seated pose ({len(ids)} seat objects, {len(found)} with a seat and a backrest)")
+    eye = floor + act.seat_height + sc["seat_open_height"]
+    ring, ring_yaw = geo.horizontal(np.array([[*g["pelvis"], eye] for g in good]))
+    window = math.radians(sc["facing_window_deg"])
+    for g, dist in zip(good, ring):
+        yaw = math.atan2(g["facing"][1], g["facing"][0])
+        ahead = np.abs((ring_yaw - yaw + math.pi) % (2 * math.pi) - math.pi) <= window
+        g["openness"] = float(dist[ahead].min())
+    good.sort(key=lambda g: -g["openness"])
+    g = good[seed % len(good)]
+    return {"xy": g["pelvis"].tolist(), "floor_z": floor, "yaw": math.atan2(g["facing"][1], g["facing"][0]),
+            "z_offset": g["z_offset"], "seat": {"instance": g["instance"], "class": classes[scene.object_segmentation_class(
+                scene.instance_object(g["instance"]))], "height": round(g["height"], 3), "openness": round(g["openness"], 3)},
+            "candidates": len(good), "seat_objects": len(ids)}
 
 
 def arc_points(world: World, pid: str, a: View, b: View, step: float) -> np.ndarray:
@@ -387,7 +499,8 @@ def plot_world(world: World, grid: Grid, path: Path):
     plt.close(fig)
 
 
-def setup_world(scene_name: str, placement: str, seed: int, cfg: dict, out_dir: Path, high: float | None = None) -> World:
+def setup_world(scene_name: str, placement: str, seed: int, cfg: dict, out_dir: Path, high: float | None = None,
+                activity: str = person_mod.STAND) -> World:
     t0 = time.time()
     out_dir.mkdir(parents=True, exist_ok=True)
     af = cfg["affordance"]
@@ -396,15 +509,21 @@ def setup_world(scene_name: str, placement: str, seed: int, cfg: dict, out_dir: 
     # 1. placement, without the person
     house = load_house(scene_name, "low")
     geo = Geometry(house, None, **geo_kwargs)
-    place = choose_placement(geo, house, placement, seed, cfg)
+    act = None if activity == person_mod.STAND else person_mod.load(activity)
+    seated = act is not None and act.seated
+    if (placement == "seat") != seated:
+        raise ValueError(f"placement {placement!r} with activity {activity!r}: seated activities, and only they, take the seat placement")
+    place = choose_seat(geo, house, seed, cfg, act) if seated else choose_placement(geo, house, placement, seed, cfg)
     up, _ = geo.vertical([[*place["xy"], place["floor_z"] + 1.5]], +1)
     ceiling = place["floor_z"] + 1.5 + float(up[0])
     del geo, house
     lattice = lattice_from_config(cfg)
     if high is not None:
         lattice["level_height"]["high"] = high
+    lift = place.get("z_offset", 0.0)
+    height = cfg["scene"]["person_height"] if act is None else float(act.head_top[0]) + lift
     person = Person(id="person_1", room="house", position=tuple(place["xy"]), floor_z=place["floor_z"],
-                    yaw=place["yaw"], height=cfg["scene"]["person_height"])
+                    yaw=place["yaw"], height=height, activity=activity, z_offset=lift)
     world = World(scene=scene_name, placement=placement, seed=seed, lattice=lattice, start_pad=(0.0, 0.0, 0.0),
                   persons={"person_1": person})
     # 2. the house with the person
@@ -426,7 +545,7 @@ def setup_world(scene_name: str, placement: str, seed: int, cfg: dict, out_dir: 
     component = grid.component(world.start_pad)
     detail = affordances(world, "person_1", geo, grid, component, cfg)
     world.extra = {"placement": place, "ceiling_z": ceiling, "cells": detail, "grid_file": "grid.npz",
-                   "person_model": person_assembly("low")[1]}
+                   "person_model": person_assembly("low", activity)[1]}
     world.extra["third_person"] = choose_third_person(geo, grid, world, "person_1", cfg)
     grid.save(out_dir / "grid.npz")
     del geo, house      # free the GPU before the high-fidelity renderer of the views still
@@ -437,23 +556,25 @@ def setup_world(scene_name: str, placement: str, seed: int, cfg: dict, out_dir: 
     return world
 
 
-def world_dir(scene_name: str, placement: str, seed: int) -> Path:
-    return REPO / "outputs" / "worlds" / scene_name / f"{placement}_s{seed}"
+def world_dir(scene_name: str, placement: str, seed: int, activity: str = person_mod.STAND) -> Path:
+    tag = placement if activity == person_mod.STAND else f"{placement}_{activity}"
+    return REPO / "outputs" / "worlds" / scene_name / f"{tag}_s{seed}"
 
 
-def ensure_world(scene_name: str, placement: str, seed: int, cfg: dict) -> tuple[World, Path]:
-    """The cached world.json for (scene, placement, seed), computing it when missing. The high level is
-    decided on the open placement: if no high cell is free there, high = ceiling - margin (not below the
-    floor value) for every placement of that scene and seed."""
-    d = world_dir(scene_name, placement, seed)
+def ensure_world(scene_name: str, placement: str, seed: int, cfg: dict,
+                 activity: str = person_mod.STAND) -> tuple[World, Path]:
+    """The cached world.json for (scene, placement, seed, activity), computing it when missing. The high level
+    is decided on the open placement of the standing person: if no high cell is free there, high = ceiling -
+    margin (not below the floor value) for every placement and activity of that scene and seed."""
+    d = world_dir(scene_name, placement, seed, activity)
     if (d / "world.json").exists():
         return World.load(d / "world.json"), d
     high = None
-    if placement != "open":
+    if placement != "open" or activity != person_mod.STAND:
         open_world, _ = ensure_world(scene_name, "open", seed, cfg)
         high = open_world.lattice["level_height"]["high"]
-    world = setup_world(scene_name, placement, seed, cfg, d, high)
-    if placement == "open" and not any(world.is_free("person_1", v) for v in ALL_VIEWS if v.level == "high"):
+    world = setup_world(scene_name, placement, seed, cfg, d, high, activity)
+    if placement == "open" and activity == person_mod.STAND and not any(world.is_free("person_1", v) for v in ALL_VIEWS if v.level == "high"):
         lat = cfg["lattice"]
         new_high = max(lat["high_min_height"], world.extra["ceiling_z"] - world.persons["person_1"].floor_z - lat["high_ceiling_margin"])
         if new_high < world.lattice["level_height"]["high"]:
@@ -466,11 +587,12 @@ def ensure_world(scene_name: str, placement: str, seed: int, cfg: dict) -> tuple
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scene", default="ProcTHOR-Train-72")
-    ap.add_argument("--placement", default="open", choices=["open", "near_wall"])
+    ap.add_argument("--placement", default="open", choices=["open", "near_wall", "seat"])
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--activity", default=person_mod.STAND, choices=[person_mod.STAND, *person_mod.names()])
     ap.add_argument("--config", default=str(REPO / "configs" / "default.yaml"))
     args = ap.parse_args()
-    world, d = ensure_world(args.scene, args.placement, args.seed, load_config(args.config))
+    world, d = ensure_world(args.scene, args.placement, args.seed, load_config(args.config), args.activity)
     p = world.persons["person_1"]
     free = [v for v in ALL_VIEWS if p.free[v]]
     print(json.dumps({"dir": str(d), "home": p.home.key() if p.home else None, "free": len(free),

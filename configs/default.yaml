@@ -51,6 +51,24 @@ scene:
   third_person_min_cells_seen: 0.75     # share of the free eye/high cells the camera must frame in line of sight before frontness decides (not in the guide)
   third_person_min_clearance: 0.15      # m, the fixed camera only has to sit in free air (not in the guide)
   third_person_ceiling_gap: 0.25        # m, kept below the ceiling when the ceiling is lower than 2.3 m + gap (not in the guide)
+  # Seated activities sit on a chair or sofa of the scene (not in the guide: the user asked for seated people).
+  seat_classes: [seat, couch, Chair, ArmChair, Sofa]   # HSSD and ProcTHOR classes with a backrest
+  seat_map_resolution: 0.05             # m, rays cast straight down over the house
+  seat_map_height: 1.9                  # m above the lowest point of the house, where those rays start
+  seat_band: [0.30, 0.70]               # m above the floor, the seat surface
+  seat_backrest_min: 0.20               # m, the backrest rises at least this far above the seat
+  seat_min_pixels: 20                   # map cells of seat surface (a quarter of that of backrest)
+  seat_lift_range: [-0.03, 0.06]        # m, seat height minus the pose's: on a lower seat the body is lowered (the
+                                        # soles sink at most 3 cm into the floor); on a higher one it sinks into
+                                        # the cushion and the feet stay on the floor
+  seat_feet_height: 0.10                # m, the seated pose's points below this are its feet
+  seat_toe_tolerance: 0.03              # m, the front half of the feet may sink this far into what is below (a rug)
+  seat_toes_blocked_max: 0.10           # share of those points that may be over something higher: 0-5% in front of
+                                        # the chairs and sofas that looked right; an ottoman, stool, pillow, desk
+                                        # or the seat's own chaise covers 33-100%
+  seat_min_depth: 0.25                  # m from the backrest to the seat's front edge
+  seat_min_width: 0.40                  # m across the seat
+  seat_open_height: 0.75                # m above the seat, where the open space in front is measured
 
 planner:
   max_llm_calls: 5
@@ -120,7 +138,7 @@ checks:
   far_box_max: 0.98
   head_visible_tolerance_px: 3  # the visible person's top row may lie this far below the projected top of the head (not in the guide;
                               # from every free cell of the 42 stored worlds an unhidden head lies within 2 px)
-  dolly_size_change_max: 0.15
+  dolly_size_change_max: 0.15 # of the projected whole body, as shot size (the user's choice; the guide measures the visible box)
   dolly_radius_change_min: 0.8
   edge_margin_px: 1           # a box touching this many pixels from the border is "cut" (not in the guide)
 

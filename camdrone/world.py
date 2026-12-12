@@ -143,8 +143,10 @@ class Person:
     position: tuple                 # (x, y) of the person's vertical axis, world frame
     floor_z: float
     yaw: float                      # rad, direction the person faces
-    height: float
+    height: float                   # m, top of the head above the floor (frame 0 of the activity)
     instance_range: tuple = (0, 0)  # [n0, n1) instance ids of the person in the scene
+    activity: str = "stand"         # assets/person/<activity>.npz, played on the spot; "stand" is assets/human.glb
+    z_offset: float = 0.0           # m, the body raised above the floor (seated on a seat lower than the pose's: < 0)
     free: dict = field(default_factory=dict)     # View -> bool, all 36 cells
     clear: set = field(default_factory=set)      # {frozenset({View, View})}
     home: View | None = None
@@ -200,6 +202,8 @@ class World:
                 "yaw": p.yaw,
                 "height": p.height,
                 "instance_range": list(p.instance_range),
+                "activity": p.activity,
+                "z_offset": p.z_offset,
                 "free": {v.key(): bool(p.free.get(v, False)) for v in ALL_VIEWS},
                 "clear": sorted(sorted(v.key() for v in pair) for pair in p.clear),
                 "home": p.home.key() if p.home else None,
@@ -228,6 +232,8 @@ class World:
                 yaw=float(p["yaw"]),
                 height=float(p["height"]),
                 instance_range=tuple(p.get("instance_range", (0, 0))),
+                activity=p.get("activity", "stand"),
+                z_offset=float(p.get("z_offset", 0.0)),
                 free={View.parse(k): bool(v) for k, v in p["free"].items()},
                 clear={pair_key(View.parse(a), View.parse(b)) for a, b in p["clear"]},
                 home=View.parse(p["home"]) if p.get("home") else None,
