@@ -88,10 +88,14 @@ def run(instruction: str, scene: str, placement: str, seed: int, planner: str = 
         result["goal_expected"] = goals_to_dict(expected)["goals"]
         result["goal_match"] = set(goals) == set(expected)      # a goal is a set of captured facts
         result["feasibility_expected"] = {"reachable": feasibility.search(world, expected)[0]}
-    outcome = plan_task(instruction, goals, world, proposer, max_calls=pc["max_llm_calls"], max_fixes=pc["max_model_fixes"])
+    outcome = plan_task(instruction, goals, world, proposer, max_calls=pc["max_llm_calls"], max_fixes=pc["max_model_fixes"],
+                        fallback_plan=bfs_plan if reachable and pc["search_fallback"] else None)
     result.update({"plan_raw": outcome.plan_raw, "plan_verified": outcome.plan_verified, "repairs": outcome.repairs,
                    "llm_calls": outcome.llm_calls, "first_plan_valid": outcome.first_plan_valid,
-                   "planning_rounds": outcome.rounds})
+                   "planning_rounds": outcome.rounds,
+                   "planned_by": planner if outcome.planned_by == "planner" else outcome.planned_by})
+    if outcome.planned_by == "search":
+        result["planner_failure"] = outcome.failure       # why the planner's last plan failed
     result["planning_seconds"] = round(time.time() - t0, 2)
 
     if outcome.status != "verified":

@@ -58,6 +58,8 @@ planner:
   temperature: 0.0
   max_tokens: 2048            # reply length limit (not in the guide)
   goal_schema_retries: 1
+  search_fallback: true       # when the LLM finds no valid plan in its calls but the graph search does, fly the search's
+                              # plan, recorded as planned_by: search (not in the guide: the user's choice)
 
 trajectories:
   radial_speed: 0.4           # PUSHIN, PULLOUT, DOLLYZOOM, m/s

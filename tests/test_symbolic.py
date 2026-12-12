@@ -337,3 +337,28 @@ def test_search_agrees_with_verifier_on_random_worlds(open_world):
         else:
             for _ in range(200):
                 assert not verify(S(*[rng.choice(names) for _ in range(rng.randint(3, 10))]), w, goals).ok
+
+
+def test_search_plan_flown_when_the_planner_finds_none(wall_world):
+    """The search fallback: the planner's 5 calls all fail, the search's plan verifies and is marked as its own."""
+    goals = [GoalFact.make("person_1", "photo")]
+    ok, search_plan = feasibility.search(wall_world, goals)
+    assert ok
+    blocked = S("TAKEOFF", "NAVIGATETO", "STARTRECORDING", "ORBIT", "STOPRECORDING", "TAKEPHOTO", "LAND")
+    out = plan_task("Take a picture of me.", goals, wall_world, _Const(blocked), max_calls=5, fallback_plan=search_plan)
+    assert out.status == "verified" and out.planned_by == "search" and out.plan_verified == search_plan
+    assert out.llm_calls == 5 and not out.first_plan_valid
+    assert out.failure["violation"]["kind"] in ("blocked_cell", "blocked_segment")     # the planner's failure is kept
+    # without a fallback, or with one that does not verify, the run stays a refusal
+    out = plan_task("Take a picture of me.", goals, wall_world, _Const(blocked), max_calls=5)
+    assert out.status == "infeasible" and out.planned_by == "planner"
+    out = plan_task("Take a picture of me.", goals, wall_world, _Const(blocked), max_calls=5, fallback_plan=blocked)
+    assert out.status == "infeasible" and out.planned_by == "planner"
+
+
+def test_planner_plan_keeps_planned_by_planner(open_world):
+    goals = [GoalFact.make("person_1", "photo")]
+    plan = S("TAKEOFF", "NAVIGATETO", "TAKEPHOTO", "LAND")
+    out = plan_task("Take a picture of me.", goals, open_world, _Const(plan), max_calls=5,
+                    fallback_plan=feasibility.search(open_world, goals)[1])
+    assert out.status == "verified" and out.planned_by == "planner" and out.llm_calls == 1

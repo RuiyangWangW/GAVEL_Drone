@@ -130,12 +130,13 @@ class PlanOutcome:
     llm_calls: int = 0
     first_plan_valid: bool = False      # the unverified baseline: the first plan passed verify before any repair
     rounds: list = field(default_factory=list)
-    failure: dict | None = None
+    failure: dict | None = None         # the planner's last failure (kept when the search's plan is flown)
+    planned_by: str = "planner"         # "planner", or "search" when the planner found no plan and the search did
 
     def to_dict(self) -> dict:
         return {"status": self.status, "plan_raw": self.plan_raw, "plan_verified": self.plan_verified,
                 "repairs": self.repairs, "llm_calls": self.llm_calls, "first_plan_valid": self.first_plan_valid,
-                "rounds": self.rounds, "failure": self.failure}
+                "rounds": self.rounds, "failure": self.failure, "planned_by": self.planned_by}
 
 
 def _as_json(reply):
@@ -146,9 +147,11 @@ def _as_json(reply):
 
 
 def plan_task(instruction: str, goals: list[GoalFact], world: World, planner, max_calls: int = 5,
-              max_fixes: int = 20, fixer=apply_model_fix) -> PlanOutcome:
+              max_fixes: int = 20, fixer=apply_model_fix, fallback_plan: list | None = None) -> PlanOutcome:
     """for llm_call in 1..max_calls: propose, then verify and apply model-derived fixes until the plan
-    verifies, no fix applies, or a fix repeats a visited plan; then feed the failure back."""
+    verifies, no fix applies, or a fix repeats a visited plan; then feed the failure back. When no call gives
+    a valid plan and `fallback_plan` (the graph search's plan) verifies, that plan is used, marked as the
+    search's (not in the guide: the user's choice)."""
     out = PlanOutcome(status="infeasible")
     feedback = None
     for call in range(1, max_calls + 1):
@@ -185,6 +188,8 @@ def plan_task(instruction: str, goals: list[GoalFact], world: World, planner, ma
         out.failure = {"call": call, "plan": steps, **result.to_dict()}
         feedback = describe(steps, result, world)
         round_record["feedback"] = feedback
+    if fallback_plan is not None and verify(fallback_plan, world, goals).ok:
+        out.status, out.plan_verified, out.planned_by = "verified", fallback_plan, "search"
     return out
 
 

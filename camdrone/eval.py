@@ -87,7 +87,9 @@ def summarise(results: list[dict], suite: dict, path: Path):
         reach = (r.get("feasibility") or {}).get("reachable")
         if reach is None:
             continue
-        if reach and r["outcome"] == "success":
+        if reach and r["outcome"] == "success" and r.get("planned_by") == "search":
+            cells["recovered"] += 1
+        elif reach and r["outcome"] == "success":
             cells["correct"] += 1
         elif reach:
             cells["miss"] += 1
@@ -100,6 +102,7 @@ def summarise(results: list[dict], suite: dict, path: Path):
             cells["unreachable_other"] += 1
     lines += ["", "## Feasibility (BFS ground truth)", "", "| Search says | Pipeline says | Meaning | Count |", "|---|---|---|---|",
               f"| Reachable | success | Correct | {cells['correct']} |",
+              f"| Reachable | success with the search's plan | The planner missed; the search's plan was flown (listed below) | {cells['recovered']} |",
               f"| Reachable | anything else | A miss (listed below) | {cells['miss']} |",
               f"| Unreachable | infeasible | Correct refusal | {cells['refusal']} |",
               f"| Unreachable | success | A verifier bug (must be zero) | {cells['bug']} |"]
@@ -117,7 +120,9 @@ def summarise(results: list[dict], suite: dict, path: Path):
               f"({100 * first_valid / n:.0f}%)",
               f"- Plans that needed a model-derived repair: {repaired} of {len(planned)} ({100 * repaired / n:.0f}%)",
               f"- Plans that needed LLM feedback (more than one planning call): {feedback} of {len(planned)} ({100 * feedback / n:.0f}%)",
-              f"- Mean planning calls per run: {calls:.2f}"]
+              f"- Mean planning calls per run: {calls:.2f}",
+              f"- Flown with the graph search's plan after the planner found none: "
+              f"{sum(1 for r in results if r.get('planned_by') == 'search')} of {len(results)}"]
     goal_methods = Counter((r.get("goal_extraction") or {}).get("method") for r in results)
     lines.append(f"- Goal extraction: " + ", ".join(f"{k} {v}" for k, v in goal_methods.items()))
     # extracted goals against the guide's suite table
@@ -139,6 +144,12 @@ def summarise(results: list[dict], suite: dict, path: Path):
         rms = sum(r["flight"]["rms_tracking_error_m"] for r in flown) / len(flown)
         lines += ["", "## Flight", "", f"- Flights: {len(flown)}; largest tracking error {mx:.3f} m; mean RMS tracking error {rms:.3f} m",
                   f"- Mean flight duration {sum(r['flight']['duration_s'] for r in flown) / len(flown):.1f} s"]
+    searched = [r for r in results if r.get("planned_by") == "search"]
+    if searched:
+        lines += ["", "## Flown with the search's plan (the planner's misses)", ""]
+        for r in searched:
+            lines.append(f"- #{r['case_index']} {r['placement']} seed {r['seed']}: {r['outcome']}; the planner's last "
+                         f"failure - {failure_reason({'outcome': 'infeasible', 'failure': r.get('planner_failure')})}")
     # failed cases
     lines += ["", "## Failed cases", ""]
     bad = [r for r in results if r["outcome"] != "success"]
