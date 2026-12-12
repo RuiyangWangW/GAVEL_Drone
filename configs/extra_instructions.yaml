@@ -1,0 +1,41 @@
+# Instructions beyond the suite, for the M5 check with the real LLM (planning and verification only, no
+# flight). Written before the run; every result is reported. The first eight are the phrasings tried at M5.
+instructions:
+  - Orbit me.
+  - Circle around me and take a picture.
+  - Push in on me.
+  - Take a photo of me while you film me orbiting.
+  - Snap a photo, then film me from behind.
+  - Do a dolly zoom on me, then take a full-body photo.
+  - Film me, then take a photo, then film me again while you rise.
+  - Lower down and take a low-angle photo of me.
+  - Take a photo of me from my right.
+  - Get a close-up of my face.
+  - Film me while you fly around me once.
+  - Take a picture from far away, then one up close.
+  - Record a video of me from behind, then take a photo from the front.
+  - Shoot a low-angle video rising up to above me.
+  - Start filming, circle me, then stop and take a portrait.
+  - Take a picture of me from above, then from below.
+  - Record a slow push-in from far away.
+  - Film a pull-out from a close-up to a wide shot.
+  - "Take three photos of me: front, left and right."
+  - Capture a short clip of me from my left.
+  - Record me while you arc left around me.
+  - Take a photo, then record an orbit, then take another photo.
+  - Film a dolly zoom from the front, then land.
+  - Get a full-body shot of me from the side.
+  - Record a video that lowers down to a low angle.
+  - Take a high-angle close-up photo.
+  - Film me from the front, then from behind.
+  - Hover in front of me and record a few seconds of video.
+  - Snap a picture from my left, then orbit me while filming.
+  - Record a rising shot from the front, then take a photo from above.
+  - Take a wide photo of me from behind.
+  - Video me arcing right from my front to my left.
+  - Take a photo from my right and a photo from my left.
+  - Record a push-in to a close-up from my left side.
+  - Film an orbit at eye level, then a dolly zoom.
+  - Take a close-up photo from the front and then a far one from behind.
+  - Record me from above.
+  - Capture me from the front in a full-body photo, then a close-up video push-in.
