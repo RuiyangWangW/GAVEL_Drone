@@ -71,7 +71,12 @@ trajectories:
   navigate_speed: 0.8         # m/s
   land_horizontal_speed: 0.8  # m/s
   land_vertical_speed: 0.3    # m/s
-  turn_rate_deg: 90.0         # deg/s, yaw turn at the end of NAVIGATETO and at the start of LAND (not in the guide)
+  turn_rate_deg: 90.0         # deg/s, yaw turn on the spot: to face the person, and at each vertex of a grid path (not in the guide)
+  # Steady flight (not in the guide: the user found the drone flying too aggressively). Every minimum-jerk move
+  # is stretched in time until its peak reference acceleration is within this limit (about 6 deg of tilt);
+  # moves at the guide's speeds keep their durations unless they are short. Grid paths stop at each vertex.
+  max_acceleration: 1.0       # m/s^2
+  max_yaw_acceleration_deg: 360.0   # deg/s^2, turns on the spot: a 10 deg turn takes 0.4 s, not 0.1 s
   connect_radius: 1.5         # m, an emergency landing (or a cell off eye level with no clear lattice route) joins the eye-height grid within this distance (not in the guide)
   clearance_tolerance: 0.02   # m, a joining segment may dip this far below the drone clearance or its end clearances (the field is interpolated at 0.10 m) (not in the guide)
 
@@ -126,13 +131,12 @@ mppi:
   control_every: 4            # simulation steps per MPPI update (25 Hz at dt = 10 ms)
   horizon_s: 1.2              # s
   samples: 256
-  noise_std: [0.12, 0.12, 0.08]   # m, setpoint perturbation per axis
+  noise_std: [0.12, 0.12, 0.08]   # m, setpoint perturbation per axis at the end of the horizon (sampled on its acceleration)
   temperature: 0.05
-  smoothing: 0.9              # low-pass on the sampled setpoint perturbations along the horizon
   w_position: 40.0            # cost per m^2 of position error to the reference, per step
   w_velocity: 2.0             # cost per (m/s)^2 of velocity error
   w_terminal: 200.0           # cost per m^2 of position error at the end of the horizon
-  w_setpoint_rate: 0.5        # cost per (m/step)^2 of setpoint change
+  w_setpoint_accel: 1000.0    # cost per m^2 of the setpoints' second difference per control period (setpoint jumps made the drone wobble)
   w_offset: 2.0               # cost per m^2 of offset from the led reference (the nominal setpoints)
   w_obstacle: 2000.0          # cost per m^2 below obstacle_margin
   obstacle_margin: 0.40       # m, clearance below which the obstacle cost starts

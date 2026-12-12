@@ -102,7 +102,9 @@ def test_takeoff_and_land(builder):
     segs = builder.build(S("TAKEOFF", "NAVIGATETO", "TAKEPHOTO", "LAND"))
     up = by_name(segs, "TAKEOFF")
     assert np.allclose(up.pos[:, :2], up.pos[0, :2]) and up.pos[-1][2] == pytest.approx(1.5)
-    assert len(up.pos) * DT == pytest.approx((1.5 - builder.pad[2]) / 0.5, abs=DT)
+    # 1.3 m at 0.5 m/s would take 2.6 s and peak at 1.11 m/s^2: stretched to the 1.0 m/s^2 limit
+    rise = 1.5 - builder.pad[2]
+    assert len(up.pos) * DT == pytest.approx(max(rise / 0.5, math.sqrt(10 / math.sqrt(3) * rise / 1.0)), abs=DT)
     land = by_name(segs, "LAND")
     assert np.allclose(land.pos[-1], builder.pad)
     assert by_name(segs, "TAKEPHOTO").shot == "photo"
@@ -136,12 +138,41 @@ def test_navigate_straight_up_is_continuous(builder):
     assert len(nav.pos) > 100 and _max_jump(segs) < 0.02
 
 
-def test_path_yaw_turns_at_the_turn_rate(builder):
+def test_path_stops_and_turns_at_each_vertex(builder):
+    """A grid path with a corner: the drone stops at the vertex and turns there on the spot; it moves only
+    along the pieces, facing along them."""
     xy = np.array([[0.0, 0.0], [2.0, 0.0], [2.0, 2.0]])
-    p, y = builder.along(xy, 1.5, 0.8)
-    step = math.radians(builder.tr["turn_rate_deg"]) * DT
-    assert np.abs(np.diff(y)).max() <= step + 1e-9
-    assert y[-1] == pytest.approx(math.pi / 2, abs=1e-6)
+    parts, yaw = builder.along(xy, 1.5, 0.8, math.pi)
+    p = np.concatenate([q for q, _ in parts])
+    y = np.concatenate([w for _, w in parts])
+    assert yaw == pytest.approx(math.pi / 2) and y[-1] == pytest.approx(math.pi / 2)
+    v = np.linalg.norm(np.diff(p, axis=0), axis=1) / DT
+    corner = np.linalg.norm(p - (2.0, 0.0, 1.5), axis=1) < 1e-9
+    assert corner.any() and v[corner[1:]].max() < 1e-3                 # at rest on the vertex (mm/s)
+    moving = v > 1e-6
+    turning = np.abs(np.diff(y)) > 1e-9
+    assert not (moving & turning).any()                                 # never turns while moving
+    assert np.allclose(np.abs(np.cos(y[1:][moving]) * np.diff(p[:, 1])[moving]
+                              - np.sin(y[1:][moving]) * np.diff(p[:, 0])[moving]), 0, atol=1e-9)   # faces along the piece
+
+
+def test_references_keep_the_acceleration_limits(builder):
+    """Every built plan stays within max_acceleration, short moves included, and turns on the spot within
+    the yaw acceleration limit."""
+    plans = [S("TAKEOFF", "NAVIGATETO", "STARTRECORDING", "ORBIT", "PUSHIN", "ARCLEFT", "RISE", "STOPRECORDING", "TAKEPHOTO", "LAND"),
+             S("TAKEOFF", "NAVIGATETO", "LOWER", "ARCRIGHT", "PULLOUT", "TAKEPHOTO", "NAVIGATETO", "TAKEPHOTO", "LAND")]
+    for plan in plans:
+        for seg in builder.build(plan):
+            if len(seg.pos) < 3:
+                continue
+            p = np.concatenate([seg.pos[:1], seg.pos])
+            a = np.linalg.norm(np.diff(p, 2, axis=0), axis=1) / DT ** 2
+            assert a.max() <= builder.tr["max_acceleration"] * 1.02, seg.primitive
+    short = builder.straight((0, 0, 1.5), (0.3, 0, 1.5), 0.0, 0.8, 0.3)[0]     # 0.3 m: 0.375 s at 0.8 m/s
+    assert len(short) * DT == pytest.approx(math.sqrt(10 / math.sqrt(3) * 0.3 / 1.0), abs=DT)
+    _, y = builder.turn((0, 0, 1.5), 0.0, math.radians(10))
+    yaw_acc = np.abs(np.diff(np.concatenate([[0.0, 0.0], y]), 2)) / DT ** 2
+    assert np.degrees(yaw_acc.max()) <= builder.tr["max_yaw_acceleration_deg"] * 1.02
 
 
 def test_routes_off_eye_level_use_clear_lattice_moves():

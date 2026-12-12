@@ -144,6 +144,14 @@ def summarise(results: list[dict], suite: dict, path: Path):
         rms = sum(r["flight"]["rms_tracking_error_m"] for r in flown) / len(flown)
         lines += ["", "## Flight", "", f"- Flights: {len(flown)}; largest tracking error {mx:.3f} m; mean RMS tracking error {rms:.3f} m",
                   f"- Mean flight duration {sum(r['flight']['duration_s'] for r in flown) / len(flown):.1f} s"]
+        fl = [r["flight"] for r in flown if r["flight"].get("max_tilt_deg") is not None]    # older records lack these
+        if fl:
+            rates = [f["rms_body_rate_deg_s"] for f in fl if f["rms_body_rate_deg_s"] is not None]
+            clear = [f["min_clearance_m"] for f in fl if f["min_clearance_m"] is not None]
+            lines += [f"- Largest tilt {max(f['max_tilt_deg'] for f in fl):.1f} deg"
+                      + (f"; mean RMS roll/pitch rate {sum(rates) / len(rates):.1f} deg/s" if rates else ""),
+                      (f"- Closest to an obstacle {min(clear):.3f} m (outside take-off and touch-down); " if clear else "- ")
+                      + f"closest to the person {min(f['min_person_distance_m'] for f in fl):.3f} m"]
     searched = [r for r in results if r.get("planned_by") == "search"]
     if searched:
         lines += ["", "## Flown with the search's plan (the planner's misses)", ""]

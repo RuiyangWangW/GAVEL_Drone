@@ -1,7 +1,9 @@
 """Reference trajectories: one segment per primitive, sampled at the simulator's dt, computed before flight.
 
 Moves around a person interpolate in the person's cylindrical frame (r, az, h) with the minimum-jerk
-profile s(u) = 10u^3 - 15u^4 + 6u^5. NAVIGATETO and LAND follow shortest paths on the clearance grid at eye height.
+profile s(u) = 10u^3 - 15u^4 + 6u^5. NAVIGATETO and LAND follow shortest paths on the clearance grid at eye height,
+one straight move per piece, stopping and turning on the spot at each vertex. Every move is stretched in time where
+needed to keep its peak acceleration within trajectories.max_acceleration.
 Each sample carries the drone position, its yaw, the camera's aim point and the camera's vertical fov.
 """
 from __future__ import annotations
@@ -65,6 +67,14 @@ class Builder:
         n = self._n(duration)
         return np.arange(1, n + 1) / n        # samples after the start, ending exactly on 1
 
+    def _progress(self, duration: float, curve, limit: float) -> np.ndarray:
+        """Minimum-jerk progress s (0 -> 1) of the move curve(s) -> (N, d), over `duration` or longer: the
+        move is stretched in time until its peak acceleration is within `limit` (at a fixed path the
+        acceleration scales as 1 / duration^2, so one stretch is exact)."""
+        u = np.linspace(0.0, 1.0, 201)
+        peak = float(np.linalg.norm(np.diff(curve(min_jerk(u)), 2, axis=0), axis=1).max()) / (duration / 200) ** 2
+        return min_jerk(self._u(duration * math.sqrt(max(1.0, peak / limit))))
+
     def cylindrical(self, pid: str, view: View):
         lat = self.world.lattice
         return (lat["dist_radius"][view.dist], math.radians(lat["side_azimuth_deg"][view.side]),
@@ -83,11 +93,13 @@ class Builder:
         return np.array(self.world.aim_point(pid, dist), float)
 
     def turn(self, pos, yaw0: float, yaw1: float):
-        """Turn on the spot from yaw0 to yaw1 at the turn rate (minimum-jerk)."""
+        """Turn on the spot from yaw0 to yaw1 at the turn rate (minimum-jerk), slower where a small turn would
+        exceed the yaw acceleration limit."""
         delta = float(wrap(yaw1 - yaw0))
         if abs(delta) < 1e-3:
             return np.zeros((0, 3)), np.zeros(0)
-        s = min_jerk(self._u(abs(delta) / math.radians(self.tr["turn_rate_deg"])))
+        s = self._progress(abs(delta) / math.radians(self.tr["turn_rate_deg"]), lambda s: (delta * s)[:, None],
+                           math.radians(self.tr["max_yaw_acceleration_deg"]))
         return np.repeat(np.asarray(pos, float)[None], len(s), axis=0), yaw0 + delta * s
 
     # --- moves around a person ----------------------------------------------------------------------
@@ -106,7 +118,8 @@ class Builder:
             duration = abs(h1 - h0) / self.tr["vertical_speed"]
         else:
             raise ValueError(step_name)
-        s = min_jerk(self._u(duration))
+        s = self._progress(duration, lambda s: self.point(pid, r0 + (r1 - r0) * s, az0 + (az1 - az0) * s, h0 + (h1 - h0) * s),
+                           self.tr["max_acceleration"])
         r, az, h = r0 + (r1 - r0) * s, az0 + (az1 - az0) * s, h0 + (h1 - h0) * s
         pos = self.point(pid, r, az, h)
         aim = self.aim(pid, a.dist)[None] + s[:, None] * (self.aim(pid, b.dist) - self.aim(pid, a.dist))[None]
@@ -148,31 +161,27 @@ class Builder:
             i = j
         return np.array(out)
 
-    def along(self, xy: np.ndarray, z: float, speed: float):
-        """Minimum-jerk travel along a polyline at height z. The yaw follows the heading of the path,
-        turning at the turn rate where the heading changes at a vertex."""
-        seg = np.linalg.norm(np.diff(xy, axis=0), axis=1)
-        cum = np.concatenate([[0.0], np.cumsum(seg)])
-        length = float(cum[-1])
-        if length < 1e-3:
-            return np.zeros((0, 3)), np.zeros(0)
-        s = min_jerk(self._u(length / speed)) * length
-        x, y = np.interp(s, cum, xy[:, 0]), np.interp(s, cum, xy[:, 1])
-        k = np.clip(np.searchsorted(cum, s, side="right") - 1, 0, len(seg) - 1)
-        d = np.diff(xy, axis=0)[k]
-        heading = np.unwrap(np.arctan2(d[:, 1], d[:, 0]))
-        yaw = heading.copy()
-        step = math.radians(self.tr["turn_rate_deg"]) * self.dt
-        for n in range(1, len(yaw)):
-            yaw[n] = yaw[n - 1] + np.clip(heading[n] - yaw[n - 1], -step, step)
-        return np.column_stack([x, y, np.full(len(s), z)]), yaw
+    def along(self, xy: np.ndarray, z: float, speed: float, yaw: float):
+        """Travel along a polyline at height z, one straight move per piece: the drone stops at each vertex
+        and turns on the spot to the next piece's heading, so the reference never turns a corner at speed.
+        Returns the parts and the final yaw."""
+        parts = []
+        for a, b in zip(xy[:-1], xy[1:]):
+            if np.linalg.norm(b - a) < 1e-3:
+                continue
+            heading = yaw + float(wrap(math.atan2(b[1] - a[1], b[0] - a[0]) - yaw))
+            a3, b3 = np.array([a[0], a[1], z]), np.array([b[0], b[1], z])
+            parts += [self.turn(a3, yaw, heading), self.straight(a3, b3, heading, speed, self.tr["vertical_speed"])]
+            yaw = heading
+        return parts, yaw
 
     def straight(self, a, b, yaw: float, speed_h: float, speed_v: float):
         """Minimum-jerk straight move from a to b holding the yaw."""
         a, b = np.asarray(a, float), np.asarray(b, float)
         if np.linalg.norm(b - a) < 1e-3:
             return np.zeros((0, 3)), np.zeros(0)
-        s = min_jerk(self._u(max(np.linalg.norm(b[:2] - a[:2]) / speed_h, abs(b[2] - a[2]) / speed_v)))
+        s = self._progress(max(np.linalg.norm(b[:2] - a[:2]) / speed_h, abs(b[2] - a[2]) / speed_v),
+                           lambda s: a[None] + s[:, None] * (b - a)[None], self.tr["max_acceleration"])
         return a[None] + s[:, None] * (b - a)[None], np.full(len(s), yaw)
 
     def segment_clear(self, a, b) -> bool:
@@ -237,11 +246,8 @@ class Builder:
 
     def travel(self, pos, yaw: float, goal, speed: float):
         """Shortest grid path at eye height (the height the grid was computed at) between two eye-height
-        points: turn to the path, follow it. Returns the parts and the final yaw."""
-        p_path, y_path = self.along(self.grid_path(np.asarray(pos)[:2], np.asarray(goal)[:2]), self.eye_z, speed)
-        if not len(y_path):
-            return [], yaw
-        return [self.turn(pos, yaw, float(y_path[0])), (p_path, y_path)], float(y_path[-1])
+        points (see along). Returns the parts and the final yaw."""
+        return self.along(self.grid_path(np.asarray(pos)[:2], np.asarray(goal)[:2]), self.eye_z, speed, yaw)
 
     def to_eye(self, pid: str, view: View, pos, yaw: float):
         """From a cell off eye level to an eye-height point of the grid: the lattice route when there is one,
@@ -329,10 +335,10 @@ class Builder:
                               view0, view1, settle=False)
             elif name == "TAKEOFF":
                 z1 = self.eye_z
-                s = min_jerk(self._u((z1 - pos[2]) / self.tr["takeoff_speed"]))
-                p = np.column_stack([np.full(len(s), pos[0]), np.full(len(s), pos[1]), pos[2] + (z1 - pos[2]) * s])
-                seg = Segment(i, name, None, p, np.full(len(s), yaw), np.repeat(aim[None], len(s), 0),
-                              np.full(len(s), vfov), state.recording, view0, view1)
+                up = lambda s: np.column_stack([np.full(len(s), pos[0]), np.full(len(s), pos[1]), pos[2] + (z1 - pos[2]) * s])
+                p = up(self._progress((z1 - pos[2]) / self.tr["takeoff_speed"], up, self.tr["max_acceleration"]))
+                seg = Segment(i, name, None, p, np.full(len(p), yaw), np.repeat(aim[None], len(p), 0),
+                              np.full(len(p), vfov), state.recording, view0, view1)
             elif name == "NAVIGATETO":
                 goal = np.array(self.world.cell_position(pid, view1), float)
                 pid0 = before.facing[0] if before.facing else None

@@ -179,13 +179,20 @@ class Flight:
     path_length: float = 0.0
     max_tracking_error: float = 0.0
     rms_tracking_error: float = 0.0
+    max_tilt: float = 0.0               # deg, the drone's tilt from upright
+    rms_body_rate: float | None = None  # deg/s, roll and pitch rate (dynamic mode)
+    min_clearance: float | None = None  # m, where the reference keeps the drone clearance (not take-off, touch-down)
+    min_person_distance: float = 0.0    # m, from the person's vertical axis
     fps: float = 0.0
     dt: float = 0.0
 
     def summary(self) -> dict:
+        r = lambda x, n: None if x is None else round(x, n)
         return {"duration_s": round(self.duration, 2), "path_length_m": round(self.path_length, 2),
                 "max_tracking_error_m": round(self.max_tracking_error, 4),
-                "rms_tracking_error_m": round(self.rms_tracking_error, 4), "video_fps": self.fps, "dt": self.dt,
+                "rms_tracking_error_m": round(self.rms_tracking_error, 4), "max_tilt_deg": round(self.max_tilt, 2),
+                "rms_body_rate_deg_s": r(self.rms_body_rate, 2), "min_clearance_m": r(self.min_clearance, 3),
+                "min_person_distance_m": round(self.min_person_distance, 3), "video_fps": self.fps, "dt": self.dt,
                 "frames": len(self.frames), "aborted": self.aborted}
 
 
@@ -307,6 +314,14 @@ class Executor:
         ref = seg.pos[j]
         err = float(np.linalg.norm(self.p - ref))
         self.errors.append(err)
+        _, x, y, _ = (float(c) for c in self.q)
+        self.tilts.append(math.degrees(math.acos(min(1.0, max(-1.0, 1 - 2 * (x * x + y * y))))))
+        if self.mode == "dynamic":
+            self.rates.append(float(np.linalg.norm(self.sim.state["angular_velocity"][0][:2])))
+        c, c_ref = self.field.query(np.stack([self.p, ref]))
+        if c_ref >= self.cfg["affordance"]["min_clearance"] - self.cfg["trajectories"]["clearance_tolerance"]:
+            self.clearances.append(float(c))
+        self.person_dists.append(min(float(np.hypot(*(self.p[:2] - np.asarray(p.position)))) for p in self.world.persons.values()))
         self.flight.path_length += float(np.linalg.norm(self.p - before))
         if self.steps % self.k == 0:
             self._frame(rec, seg, j, ref)
@@ -334,6 +349,7 @@ class Executor:
     def fly(self, steps: list[dict]) -> Flight:
         self.flight = Flight(fps=self.fps, dt=self.dt)
         self.frame_index, self.steps, self.errors, self.landing = 0, 0, [], False
+        self.tilts, self.rates, self.clearances, self.person_dists = [], [], [], []
         segments = self.builder.build(steps)
         self._reset(self.builder.pad, float(segments[0].yaw[0]))
         try:
@@ -353,6 +369,11 @@ class Executor:
         e = np.asarray(self.errors) if self.errors else np.zeros(1)
         self.flight.max_tracking_error = float(e.max())
         self.flight.rms_tracking_error = float(np.sqrt((e ** 2).mean()))
+        self.flight.max_tilt = max(self.tilts, default=0.0)
+        if self.rates:
+            self.flight.rms_body_rate = math.degrees(float(np.sqrt((np.asarray(self.rates) ** 2).mean())))
+        self.flight.min_clearance = min(self.clearances, default=None)
+        self.flight.min_person_distance = min(self.person_dists, default=0.0)
         return self.flight
 
     def _finish(self, rec: SegmentRecord, seg: Segment):

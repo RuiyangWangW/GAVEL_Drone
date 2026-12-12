@@ -114,6 +114,7 @@ class MPPIController:
         self.e_hist = np.zeros((LAGS, 3))
         self.delta = np.zeros((self.H, 3))          # MPPI's offsets from the led reference
         self.sp = np.asarray(pos, float).copy()
+        self.sp_prev = self.sp.copy()               # the setpoint of the update before
         self.count = 0
 
     # --- model rollout ---------------------------------------------------------------------------------
@@ -167,11 +168,11 @@ class MPPIController:
         nominal = Rc + self.lead[None] * RVc
         # warm start: the previous offsets shifted by one control period
         delta = np.concatenate([self.delta[1:], self.delta[-1:]])
-        # smoothed perturbations; sample 0 keeps the warm start, sample 1 is the bare led reference
-        a = m["smoothing"]
-        noise = self.rng.standard_normal((self.K, self.H, 3)) * self.sigma
-        for h in range(1, self.H):
-            noise[:, h] = a * noise[:, h - 1] + math.sqrt(1 - a * a) * noise[:, h]
+        # perturbations sampled on the setpoint's acceleration and integrated twice: each starts from the
+        # current setpoint without a jump and reaches noise_std (one standard deviation) at the horizon's end.
+        # Sample 0 keeps the warm start, sample 1 is the bare led reference.
+        noise = np.cumsum(np.cumsum(self.rng.standard_normal((self.K, self.H, 3)), axis=1), axis=1)
+        noise *= self.sigma / math.sqrt(self.H * (self.H + 1) * (2 * self.H + 1) / 6)
         noise[0] = 0.0
         noise[1] = -delta
         offsets = delta[None] + noise
@@ -180,8 +181,10 @@ class MPPIController:
         cost = m["w_position"] * ((P - R[None]) ** 2).sum(-1).mean(1)
         cost += m["w_velocity"] * ((V - RV[None]) ** 2).sum(-1).mean(1)
         cost += m["w_terminal"] * ((P[:, -1] - R[-1]) ** 2).sum(-1)
-        du = np.diff(np.concatenate([np.repeat(self.sp[None, None], self.K, 0), cand], axis=1), axis=1)
-        cost += m["w_setpoint_rate"] * (du ** 2).sum(-1).sum(1)
+        # smooth setpoints: the second difference of each candidate sequence continued from the last two
+        # setpoints sent (a setpoint that jumps makes RAPTOR tilt hard)
+        sent = np.repeat(np.stack([self.sp_prev, self.sp])[None], self.K, 0)
+        cost += m["w_setpoint_accel"] * (np.diff(np.concatenate([sent, cand], axis=1), 2, axis=1) ** 2).sum(-1).sum(1)
         cost += m["w_offset"] * (offsets ** 2).sum(-1).mean(1)
         sub = P[:, ::self.every]
         clear = self.field.query(sub)
@@ -196,7 +199,7 @@ class MPPIController:
         w = np.exp(-(cost - cost.min()) / m["temperature"])
         w /= w.sum()
         self.delta = delta + (w[:, None, None] * noise).sum(0)
-        self.sp = nominal[0] + self.delta[0]
+        self.sp_prev, self.sp = self.sp, nominal[0] + self.delta[0]
         self.stats["updates"] += 1
         best = int(np.argmin(cost))
         self.stats["min_predicted_clearance"] = min(self.stats["min_predicted_clearance"], float(np.min(clear[best])))
