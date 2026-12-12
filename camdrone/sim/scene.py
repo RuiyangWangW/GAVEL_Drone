@@ -37,8 +37,15 @@ MANNEQUIN = [  # (size, centre, colour)
 
 
 def load_house(name: str, fidelity: str = "high"):
+    """ProcTHOR-Train-<n> from hyperlux's procthor.Train200, HSSD-<id> from hssd.Train125 or hssd.Val43."""
     import hyperlux
-    reference = hyperlux.datasets.procthor.Train200()[name].reference
+    ds = hyperlux.datasets
+    if name.startswith("HSSD-"):
+        sid = name[len("HSSD-"):]
+        split = ds.hssd.Train125() if sid in {e.id for e in ds.hssd.Train125()} else ds.hssd.Val43()
+        reference = split[sid].reference
+    else:
+        reference = ds.procthor.Train200()[name].reference
     return hyperlux.load_scene(reference, fidelity=fidelity, preserve_instances=True)
 
 
@@ -91,11 +98,13 @@ def choose_placement(geo: Geometry, scene, placement: str, seed: int, cfg: dict)
         max_candidates_tested=sc["freespace_max_tested"]), cache_directory=str(CACHE))
     pts = fs.sample(sc["freespace_candidates"], seed=seed)
     xy = np.unique(np.round(pts[:, :2], 4), axis=0)
-    # floor under each candidate: straight down from the sampled point; keep floor hits only
-    down, hit = geo.vertical(np.column_stack([xy, np.full(len(xy), 1.0)]), -1)
-    names = [scene.object_name(scene.instance_object(int(h))) if h != 0xFFFFFFFF else "" for h in hit]
-    on_floor = np.array([n.startswith("Floor") for n in names]) & np.isfinite(down)
-    xy, floor_z = xy[on_floor], (1.0 - down)[on_floor]
+    # floor under each candidate: straight down from 1 m. The scene's floor height is the most common hit
+    # height; a candidate whose hit is further from it than floor_tolerance stands on furniture or a step
+    down, _ = geo.vertical(np.column_stack([xy, np.full(len(xy), 1.0)]), -1)
+    z = 1.0 - down
+    heights, counts = np.unique(np.round(z[np.isfinite(z)], 2), return_counts=True)
+    on_floor = np.isfinite(z) & (np.abs(z - heights[np.argmax(counts)]) <= sc["floor_tolerance"])
+    xy, floor_z = xy[on_floor], z[on_floor]
     h = sc["open_clearance_height"]
     ring, ring_yaw = geo.horizontal(np.column_stack([xy, floor_z + h]))
     hclear = ring.min(axis=1)
@@ -246,12 +255,12 @@ def choose_pad(geo: Geometry, grid: Grid, component: np.ndarray, world: World, p
     for h in heights:
         ring, _ = geo.horizontal(np.column_stack([cand, np.full(len(cand), floor_z + h)]))
         ok &= ring.min(axis=1) >= af["min_clearance"]
-    down, hit = geo.vertical(np.column_stack([cand, np.full(len(cand), floor_z + 1.0)]), -1)
-    ok &= np.abs((floor_z + 1.0 - down) - floor_z) < 0.05
+    down, _ = geo.vertical(np.column_stack([cand, np.full(len(cand), floor_z + 1.0)]), -1)
+    ok &= np.abs((floor_z + 1.0 - down) - floor_z) <= sc["floor_tolerance"]
     k = int(np.argmax(ok))
     if not ok[k]:
         raise RuntimeError("no start pad with a clear take-off column")
-    return (float(cand[k][0]), float(cand[k][1]), float(floor_z))
+    return (float(cand[k][0]), float(cand[k][1]), float(floor_z + 1.0 - down[k]))
 
 
 def choose_third_person(geo: Geometry, grid: Grid, world: World, pid: str, cfg: dict) -> dict:

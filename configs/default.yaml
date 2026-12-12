@@ -36,6 +36,7 @@ scene:
   open_clearance_height: 1.5            # m, height at which placement clearance is measured
   orbit_check_step_deg: 10.0            # open placement: the medium eye-level circle is tested at this spacing (not in the guide)
   near_wall_distance: [0.8, 1.2]        # m, distance to the nearest wall/object for near_wall
+  floor_tolerance: 0.05                 # m, person and pad stand where the floor below is this close to the scene's floor height (not in the guide)
   start_pad_min_distance: 3.0           # m from the person
   third_person_height: 2.3              # m above the floor
   person_height: 1.7                    # m, target height of the human model

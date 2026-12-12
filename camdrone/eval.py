@@ -1,6 +1,8 @@
 """Run the test suite without video and summarise it.
 
-    python -m camdrone.eval --suite configs/suite.yaml [--planner llm|mock] [--mode dynamic|kinematic] [--name NAME]
+    python -m camdrone.eval --suite configs/suite.yaml [--scene SCENE] [--planner llm|mock] [--mode dynamic|kinematic] [--name NAME]
+
+--scene runs the suite in another scene than the suite file's (the default name then includes the scene).
 
 Appends one result per case to outputs/eval/<name>/results.jsonl (cases already there with one of the four
 outcomes are skipped, so an interrupted suite resumes; cases that ended in an error run again) and writes
@@ -152,6 +154,7 @@ def summarise(results: list[dict], suite: dict, path: Path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--suite", default=str(REPO / "configs" / "suite.yaml"))
+    ap.add_argument("--scene")
     ap.add_argument("--planner")
     ap.add_argument("--mode")
     ap.add_argument("--name", default=None)
@@ -160,8 +163,9 @@ def main():
     suite = yaml.safe_load(Path(args.suite).read_text())
     suite["planner"] = args.planner or suite.get("planner", "llm")
     suite["mode"] = args.mode or suite.get("mode", "dynamic")
+    suite["scene"] = args.scene or suite["scene"]
     cfg = load_config(args.config)
-    name = args.name or f"{Path(args.suite).stem}_{suite['planner']}_{suite['mode']}"
+    name = args.name or "_".join([Path(args.suite).stem, *([args.scene] if args.scene else []), suite["planner"], suite["mode"]])
     out = REPO / "outputs" / "eval" / name
     out.mkdir(parents=True, exist_ok=True)
     results_path = out / "results.jsonl"
