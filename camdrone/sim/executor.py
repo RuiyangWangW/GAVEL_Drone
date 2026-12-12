@@ -41,7 +41,8 @@ _CHECK_RENDERERS: dict = {}
 
 # ----------------------------------------------------------------------------------------------------
 class CheckRenderer:
-    """160x90 instance segmentation from the onboard camera: the person mask statistics per frame."""
+    """160x90 instance segmentation from the onboard camera: the person mask statistics per frame, and the
+    rows where the person's whole body (feet to the top of the head) falls, hidden or not."""
 
     def __init__(self, world: World, cfg: dict):
         import hyperlux
@@ -54,6 +55,19 @@ class CheckRenderer:
         self.r = hyperlux.HyperLux(width=self.W, height=self.H, batch_size=1, fidelity="low", anti_aliasing_grid=1,
                                    cameras=(CameraSpec("onboard", (Segmentation(),)),))
         self.r.init(scene)
+        p = world.persons["person_1"]
+        self.body = np.array([[p.position[0], p.position[1], p.floor_z + p.height],    # top of the head
+                              [p.position[0], p.position[1], p.floor_z]])              # feet
+
+    def _rows(self, cam_pos, aim, vfov: float, points) -> np.ndarray:
+        """Image rows (0 at the top) of world points, with the renderer's pinhole camera (up +z)."""
+        fwd = np.asarray(aim, float) - np.asarray(cam_pos, float)
+        fwd /= np.linalg.norm(fwd)
+        right = np.cross(fwd, (0.0, 0.0, 1.0))
+        right /= np.linalg.norm(right)
+        up = np.cross(right, fwd)
+        d = np.asarray(points, float) - np.asarray(cam_pos, float)
+        return self.H / 2 - (d @ up) / (d @ fwd) * (self.H / 2) / math.tan(math.radians(vfov) / 2)
 
     def render(self, cam_pos, aim, vfov: float) -> dict:
         cam = self.r.camera(position=tuple(map(float, cam_pos)), look_at=tuple(map(float, aim)),
@@ -69,9 +83,11 @@ class CheckRenderer:
         rows = np.nonzero(mask.any(axis=1))[0]
         cols = np.nonzero(mask)[1]
         top, bottom = int(rows[0]), int(rows[-1])
+        head, feet = (int(math.floor(v)) for v in self._rows(cam_pos, aim, vfov, self.body))
         return {"pixels": count, "centroid_x": float(cols.mean() + 0.5) / self.W,
                 "top": top, "bottom": bottom, "height": (bottom - top + 1) / self.H,
-                "cut_bottom": bottom >= self.H - 1 - self.margin, "head_in_frame": top > self.margin}
+                "body_top": head, "body_bottom": feet, "body_height": (feet - head + 1) / self.H,
+                "body_cut_bottom": feet >= self.H - 1 - self.margin, "body_head_in_frame": head > self.margin}
 
 
 class VideoRenderer:

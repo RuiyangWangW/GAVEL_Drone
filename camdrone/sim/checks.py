@@ -2,6 +2,8 @@
 
 For each captured shot: end pose (and the swept azimuth for ORBIT), visible, centred, shot size at the
 end view, and for DOLLYZOOM the constant person size while the radius changes.
+Shot size is judged on the person's whole body projected into the frame, so furniture may hide the legs
+(the guide measures the visible box; changed at the user's request).
 """
 from __future__ import annotations
 
@@ -27,15 +29,20 @@ def _sweep_deg(world: World, rec: SegmentRecord) -> float:
 
 
 def shot_size(check: dict | None, dist: str, cfg: dict) -> tuple[bool, dict]:
+    """The guide's rule applied to the person's whole body, feet to the top of the head, projected into the
+    end frame: furniture may hide the legs. The top of the visible person must be the head."""
     c = cfg["checks"]
     if not check or not check.get("pixels"):
         return False, {"reason": "person not in the end frame"}
-    values = {"box_height": round(check["height"], 3), "cut_bottom": check["cut_bottom"], "head_in_frame": check["head_in_frame"]}
+    head_visible = check["top"] - check["body_top"] <= c["head_visible_tolerance_px"]
+    values = {"box_height": round(check["body_height"], 3), "cut_bottom": check["body_cut_bottom"],
+              "head_in_frame": check["body_head_in_frame"], "head_visible": head_visible,
+              "visible_box_height": round(check["height"], 3)}
     if dist == "far":
-        ok = c["far_box_min"] <= check["height"] <= c["far_box_max"] and not check["cut_bottom"]
+        ok = c["far_box_min"] <= check["body_height"] <= c["far_box_max"] and not check["body_cut_bottom"]
     else:
-        ok = check["cut_bottom"] and check["head_in_frame"]
-    return bool(ok), values
+        ok = check["body_cut_bottom"] and check["body_head_in_frame"]
+    return bool(ok and head_visible), values
 
 
 def check_shot(world: World, flight: Flight, rec: SegmentRecord, cfg: dict) -> dict:

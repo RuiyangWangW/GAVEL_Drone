@@ -107,8 +107,12 @@ checks:
   visible_fraction: 0.95
   centred_band: 0.60          # central share of the frame width
   centred_fraction: 0.90
+  # Shot size is judged on the person's whole body, feet to the top of the head, projected into the end
+  # frame (the user's choice: furniture may hide the legs; the guide measures the visible box).
   far_box_min: 0.50           # of frame height
   far_box_max: 0.98
+  head_visible_tolerance_px: 3  # the visible person's top row may lie this far below the projected top of the head (not in the guide;
+                              # from every free cell of the 42 stored worlds an unhidden head lies within 2 px)
   dolly_size_change_max: 0.15
   dolly_radius_change_min: 0.8
   edge_margin_px: 1           # a box touching this many pixels from the border is "cut" (not in the guide)
