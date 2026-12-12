@@ -265,8 +265,8 @@ def choose_pad(geo: Geometry, grid: Grid, component: np.ndarray, world: World, p
 
 
 def choose_third_person(geo: Geometry, grid: Grid, world: World, pid: str, cfg: dict) -> dict:
-    """A fixed free point about third_person_height high that sees the person and the pad, and the most of the
-    free eye- and high-level cells."""
+    """A fixed free point about third_person_height high that sees the person and the pad, and most of the free
+    eye- and high-level cells inside its frame and in line of sight; among those, the most frontal."""
     sc, af = cfg["scene"], cfg["affordance"]
     p = world.persons[pid]
     z = min(p.floor_z + sc["third_person_height"], world.extra["ceiling_z"] - sc["third_person_ceiling_gap"])
@@ -297,16 +297,34 @@ def choose_third_person(geo: Geometry, grid: Grid, world: World, pid: str, cfg: 
     framed = np.nonzero(np.degrees(ang) <= sc["third_person_max_spread_deg"])[0]
     if len(framed) == 0:
         raise RuntimeError("no third-person point frames both the person and the pad")
-    # the free eye- and high-level cells, where the drone flies its shots: the share in line of sight
+    look = (np.array([*person_xy, p.floor_z + 1.0]) * 2 + np.array([*pad[:2], p.floor_z + 0.5])) / 3
+    # the free eye- and high-level cells, where the drone flies its shots: the share inside the camera's frame
+    # and in line of sight
     cells = np.array([world.cell_position(pid, v) for v in ALL_VIEWS if p.free[v] and v.level != "low"]).reshape(-1, 3)
     cf = c[framed]
-    seen = (geo.line_of_sight(np.repeat(cf, len(cells), axis=0), np.tile(cells, (len(cf), 1)))
-            .reshape(len(cf), len(cells)).mean(axis=1) if len(cells) else np.zeros(len(cf)))
-    # the most of those cells in sight, then the most frontal view of the person
-    j = max(range(len(framed)), key=lambda i: (seen[i], frontness[framed[i]]))
+    if len(cells):
+        ex = cfg["executor"]
+        tan_v = math.tan(math.radians(ex["third_person_vfov_deg"]) / 2)
+        tan_h = tan_v * ex["video_size"][0] / ex["video_size"][1]
+        fwd = look - cf
+        fwd /= np.linalg.norm(fwd, axis=1, keepdims=True)
+        right = np.cross(fwd, (0.0, 0.0, 1.0))
+        right /= np.linalg.norm(right, axis=1, keepdims=True)
+        up = np.cross(right, fwd)
+        rel = cells[None, :, :] - cf[:, None, :]
+        depth = np.einsum("nkd,nd->nk", rel, fwd)
+        in_frame = ((depth > 0) & (np.abs(np.einsum("nkd,nd->nk", rel, right)) <= tan_h * depth)
+                    & (np.abs(np.einsum("nkd,nd->nk", rel, up)) <= tan_v * depth))
+        clear = geo.line_of_sight(np.repeat(cf, len(cells), axis=0), np.tile(cells, (len(cf), 1))).reshape(in_frame.shape)
+        seen = (in_frame & clear).mean(axis=1)
+    else:
+        seen = np.zeros(len(cf))
+    # the most frontal view of the person among the points that see third_person_min_cells_seen of those cells
+    # (or as many as any point sees)
+    need = min(sc["third_person_min_cells_seen"], seen.max())
+    j = max((i for i in range(len(framed)) if seen[i] >= need), key=lambda i: frontness[framed[i]])
     k = int(framed[j])
     pos = c[k]
-    look = (np.array([*person_xy, p.floor_z + 1.0]) * 2 + np.array([*pad[:2], p.floor_z + 0.5])) / 3
     return {"position": pos.tolist(), "look_at": look.tolist(), "angle_person_pad_deg": float(np.degrees(ang[k])),
             "frontness": float(frontness[k]), "cells_in_sight": round(float(seen[j]), 3)}
 

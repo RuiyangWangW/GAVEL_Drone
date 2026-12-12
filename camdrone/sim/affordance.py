@@ -113,7 +113,8 @@ class Geometry:
 
 
 def person_keep_out(cfg: dict) -> float:
-    """Radius of the disc around a person that grid paths avoid: the monitor's distance plus a margin."""
+    """Radius of the disc around a person that the nodes of grid paths avoid: the monitor's distance plus a
+    margin. The path flown runs straight between nodes and ends at the cells, so it can pass a few cm closer."""
     return cfg["monitor"]["min_person_distance"] + cfg["executor"]["path_person_margin"]
 
 

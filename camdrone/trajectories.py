@@ -185,9 +185,10 @@ class Builder:
 
     def connect(self, p):
         """For a drone off the lattice (emergency landing): the eye-height point over a free grid node within
-        connect_radius of p, nearest to p and joined to it by a clear straight segment."""
+        connect_radius of p, nearest to p and joined to it by a clear straight segment. Only nodes with a grid
+        path to the pad count: the disc around the person can cut small pockets off."""
         p = np.asarray(p, float)
-        ii, jj = np.nonzero(self.grid.free)
+        ii, jj = np.nonzero(self.grid.free & self.grid.component(self.pad))
         xy = self.grid.position(np.column_stack([ii, jj]))
         near = np.linalg.norm(xy - p[:2], axis=1) <= self.tr["connect_radius"]
         cand = np.column_stack([xy[near], np.full(int(near.sum()), self.eye_z)])

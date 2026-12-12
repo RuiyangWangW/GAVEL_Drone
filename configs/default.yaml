@@ -37,7 +37,7 @@ scene:
   open_clearance_height: 1.5            # m, height at which placement clearance is measured
   orbit_check_step_deg: 10.0            # open placement: the medium eye-level circle is tested at this spacing (not in the guide)
   near_wall_distance: [0.8, 1.2]        # m, distance to the nearest wall/object for near_wall
-  floor_tolerance: 0.05                 # m, person and pad stand where the floor below is this close to the scene's floor height (not in the guide)
+  floor_tolerance: 0.05                 # m, the person stands where the floor below is this close to the scene's floor height, the pad where it is this close to the person's floor (not in the guide)
   start_pad_min_distance: 3.0           # m from the person
   third_person_height: 2.3              # m above the floor
   person_height: 1.7                    # m, target height of the human model
@@ -48,6 +48,7 @@ scene:
   third_person_max_distance: 6.0        # m from the person (not in the guide)
   third_person_pad_distance: 1.5        # m (not in the guide)
   third_person_max_spread_deg: 55.0     # largest angle between the person and the pad seen from the camera (not in the guide)
+  third_person_min_cells_seen: 0.75     # share of the free eye/high cells the camera must frame in line of sight before frontness decides (not in the guide)
   third_person_min_clearance: 0.15      # m, the fixed camera only has to sit in free air (not in the guide)
   third_person_ceiling_gap: 0.25        # m, kept below the ceiling when the ceiling is lower than 2.3 m + gap (not in the guide)
 
@@ -87,7 +88,7 @@ executor:
   photo_hold: 1.5             # s each photo is held in onboard.mp4
   photo_settle: 0.5           # s of settled hover before the photo frame is taken (not in the guide)
   rest_height: 0.20           # m, drone position above the pad floor when landed: the x500 body reaches 0.176 m below its origin and RAPTOR holds the drone up to 2 cm below its setpoint (not in the guide)
-  path_person_margin: 0.1     # m, NAVIGATETO/LAND grid paths keep min_person_distance + this from the person (not in the guide)
+  path_person_margin: 0.1     # m, the nodes of NAVIGATETO/LAND grid paths keep min_person_distance + this from the person (not in the guide)
   rotor_rpm_kinematic: 6000   # rpm, propeller spin drawn in kinematic mode (not in the guide)
   motion_blur_samples: 8      # video renderer, as the HyperDrone notebook (shutter = one simulation step)
 
