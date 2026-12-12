@@ -16,7 +16,7 @@ import numpy as np
 
 from ..trajectories import Builder, Segment
 from ..world import World
-from .affordance import Grid
+from .affordance import Grid, person_keep_out
 from .mppi import ensure_field
 from .scene import add_person, load_house
 
@@ -178,19 +178,20 @@ class Executor:
                  out_dir: Path | None = None, controller_factory=None):
         from hyperdrone import dynamics
         self.world, self.world_dir, self.cfg, self.mode = world, Path(world_dir), cfg, mode
-        ex, mon = cfg["executor"], cfg["monitor"]
+        ex = cfg["executor"]
         self.sim = dynamics.Sim(1, parameters={"dynamics": {"dynamics": {"model": "x500"}}}, control="position", device="cpu")
         self.dt = float(self.sim.dt)
         self.k = max(1, round(1.0 / (ex["video_fps"] * self.dt)))
         self.fps = 1.0 / (self.k * self.dt)
         grid = Grid.load(world_dir / "grid.npz", cfg["affordance"]["min_clearance"])
         for p in world.persons.values():
-            grid.keep_out(p.position, mon["min_person_distance"] + ex["path_person_margin"])
+            grid.keep_out(p.position, person_keep_out(cfg))
         self.grid = grid
         self.field = ensure_field(world, self.world_dir, cfg)
         self.builder = Builder(world, grid, cfg, self.dt, self.field)
         key = (world.scene, world.placement, world.seed)
-        if key not in _CHECK_RENDERERS:     # one per world for the life of the process (a suite reuses them)
+        if key not in _CHECK_RENDERERS:     # a suite runs each world's cases back to back: keep the current one only
+            _CHECK_RENDERERS.clear()
             _CHECK_RENDERERS[key] = CheckRenderer(world, cfg)
         self.check = _CHECK_RENDERERS[key]
         self.video = VideoRenderer(world, cfg, self.sim) if save_video else None

@@ -17,7 +17,7 @@ import numpy as np
 
 from ..config import load_config
 from ..world import ALL_VIEWS, LEVELS, Person, View, World, lattice_from_config, neighbours, pair_key, pick_home
-from .affordance import Geometry, Grid
+from .affordance import Geometry, Grid, person_keep_out
 
 REPO = Path(__file__).resolve().parents[2]
 HUMAN_GLB = REPO / "assets" / "human.glb"
@@ -97,11 +97,12 @@ def choose_placement(geo: Geometry, scene, placement: str, seed: int, cfg: dict)
         min_clearance=sc["freespace_min_clearance"], min_required_positions=sc["freespace_table_size"],
         max_candidates_tested=sc["freespace_max_tested"]), cache_directory=str(CACHE))
     pts = fs.sample(sc["freespace_candidates"], seed=seed)
-    xy = np.unique(np.round(pts[:, :2], 4), axis=0)
-    # floor under each candidate: straight down from 1 m. The scene's floor height is the most common hit
+    xy, first = np.unique(np.round(pts[:, :2], 4), axis=0, return_index=True)
+    # floor under each candidate: straight down from the sampled point (free space, so in a house with an
+    # upper storey the ray finds the sample's own storey). The scene's floor height is the most common hit
     # height; a candidate whose hit is further from it than floor_tolerance stands on furniture or a step
-    down, _ = geo.vertical(np.column_stack([xy, np.full(len(xy), 1.0)]), -1)
-    z = 1.0 - down
+    down, _ = geo.vertical(np.column_stack([xy, pts[first, 2]]), -1)
+    z = pts[first, 2] - down
     heights, counts = np.unique(np.round(z[np.isfinite(z)], 2), return_counts=True)
     on_floor = np.isfinite(z) & (np.abs(z - heights[np.argmax(counts)]) <= sc["floor_tolerance"])
     xy, floor_z = xy[on_floor], z[on_floor]
@@ -264,7 +265,8 @@ def choose_pad(geo: Geometry, grid: Grid, component: np.ndarray, world: World, p
 
 
 def choose_third_person(geo: Geometry, grid: Grid, world: World, pid: str, cfg: dict) -> dict:
-    """A fixed free point about third_person_height high that sees both the person and the pad."""
+    """A fixed free point about third_person_height high that sees the person and the pad, and the most of the
+    free eye- and high-level cells."""
     sc, af = cfg["scene"], cfg["affordance"]
     p = world.persons[pid]
     z = min(p.floor_z + sc["third_person_height"], world.extra["ceiling_z"] - sc["third_person_ceiling_gap"])
@@ -292,14 +294,21 @@ def choose_third_person(geo: Geometry, grid: Grid, world: World, pid: str, cfg: 
     ang = np.abs(np.arctan2(pv[:, 0] * padv[:, 1] - pv[:, 1] * padv[:, 0], (pv * padv).sum(axis=1)))
     facing = np.array([math.cos(p.yaw), math.sin(p.yaw)])
     frontness = ((c[:, :2] - person_xy) @ facing) / np.linalg.norm(c[:, :2] - person_xy, axis=1)
-    score = np.where(np.degrees(ang) <= sc["third_person_max_spread_deg"], frontness, -np.inf)
-    if not np.isfinite(score).any():
+    framed = np.nonzero(np.degrees(ang) <= sc["third_person_max_spread_deg"])[0]
+    if len(framed) == 0:
         raise RuntimeError("no third-person point frames both the person and the pad")
-    k = int(np.argmax(score))
+    # the free eye- and high-level cells, where the drone flies its shots: the share in line of sight
+    cells = np.array([world.cell_position(pid, v) for v in ALL_VIEWS if p.free[v] and v.level != "low"]).reshape(-1, 3)
+    cf = c[framed]
+    seen = (geo.line_of_sight(np.repeat(cf, len(cells), axis=0), np.tile(cells, (len(cf), 1)))
+            .reshape(len(cf), len(cells)).mean(axis=1) if len(cells) else np.zeros(len(cf)))
+    # the most of those cells in sight, then the most frontal view of the person
+    j = max(range(len(framed)), key=lambda i: (seen[i], frontness[framed[i]]))
+    k = int(framed[j])
     pos = c[k]
     look = (np.array([*person_xy, p.floor_z + 1.0]) * 2 + np.array([*pad[:2], p.floor_z + 0.5])) / 3
     return {"position": pos.tolist(), "look_at": look.tolist(), "angle_person_pad_deg": float(np.degrees(ang[k])),
-            "frontness": float(frontness[k])}
+            "frontness": float(frontness[k]), "cells_in_sight": round(float(seen[j]), 3)}
 
 
 def _views_still(world: World, pid: str, scene_name: str, out_png: Path, cfg: dict):
@@ -385,6 +394,8 @@ def setup_world(scene_name: str, placement: str, seed: int, cfg: dict, out_dir: 
     person.instance_range = add_person(house, world, "person_1", "low")
     geo = Geometry(house, person.instance_range, **geo_kwargs)
     grid = build_grid(geo, person.floor_z, cfg)
+    # connectivity on the grid the drone flies: grid paths keep out of the disc around the person
+    grid.keep_out(person.position, person_keep_out(cfg))
     near = grid.component(world.cell_position("person_1", View("medium", "front", "eye")))
     if not near.any():   # the home-side cell may be blocked: use the largest component touching the person's ring
         best = np.zeros(grid.shape, bool)
@@ -400,6 +411,7 @@ def setup_world(scene_name: str, placement: str, seed: int, cfg: dict, out_dir: 
                    "person_model": person_assembly("low")[1]}
     world.extra["third_person"] = choose_third_person(geo, grid, world, "person_1", cfg)
     grid.save(out_dir / "grid.npz")
+    del geo, house      # free the GPU before the high-fidelity renderer of the views still
     world.extra["views_check"] = _views_still(world, "person_1", scene_name, out_dir / "views.png", cfg)
     world.extra["setup_seconds"] = round(time.time() - t0, 1)
     world.save(out_dir / "world.json")

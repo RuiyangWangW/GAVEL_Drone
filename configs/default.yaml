@@ -4,9 +4,10 @@ lattice:
   dist_radius: {close: 1.0, medium: 2.0, far: 3.0}              # m, horizontal distance to the person's axis
   side_azimuth_deg: {front: 0, left: 90, back: 180, right: 270}   # counter-clockwise from the person's facing direction
   level_height: {low: 0.6, eye: 1.5, high: 2.2}                 # m above the floor
-  # Aim point per dist as a fraction of the person's height: head, chest, mid-body.
+  # Aim point per dist as a fraction of the person's height: head, chest, mid-body (the guide names the body parts;
+  # the fractions for close and medium are not in the guide).
   aim_fraction: {close: 0.92, medium: 0.72, far: 0.5}
-  # Body points tested for visibility (fraction of the person's height): head, chest, hips.
+  # Body points tested for visibility (fraction of the person's height): head, chest, hips (fractions not in the guide).
   body_point_fraction: {head: 0.92, chest: 0.72, hips: 0.53}
   # Low ceilings: high becomes ceiling - margin, but not below the floor value.
   high_ceiling_margin: 0.5
@@ -31,8 +32,8 @@ scene:
   name: ProcTHOR-Train-72               # suite scene: the only one of Train-1/72/99 with room for a medium orbit (not in the guide)
   freespace_candidates: 200
   freespace_min_clearance: 0.6          # hyperlux FreeSpace table (not in the guide)
-  freespace_table_size: 4000
-  freespace_max_tested: 200000
+  freespace_table_size: 4000            # hyperlux FreeSpace table (not in the guide)
+  freespace_max_tested: 200000          # hyperlux FreeSpace table (not in the guide)
   open_clearance_height: 1.5            # m, height at which placement clearance is measured
   orbit_check_step_deg: 10.0            # open placement: the medium eye-level circle is tested at this spacing (not in the guide)
   near_wall_distance: [0.8, 1.2]        # m, distance to the nearest wall/object for near_wall
@@ -44,7 +45,7 @@ scene:
   pad_column_heights: [0.3, 0.8, 1.5]   # m, take-off column clearance tested at these heights (not in the guide)
   pad_cell_distance: 0.8                # m, the pad and the third-person camera keep this far from every lattice cell (not in the guide)
   third_person_min_distance: 2.0        # m from the person (not in the guide)
-  third_person_max_distance: 6.0
+  third_person_max_distance: 6.0        # m from the person (not in the guide)
   third_person_pad_distance: 1.5        # m (not in the guide)
   third_person_max_spread_deg: 55.0     # largest angle between the person and the pad seen from the camera (not in the guide)
   third_person_min_clearance: 0.15      # m, the fixed camera only has to sit in free air (not in the guide)
@@ -54,7 +55,7 @@ planner:
   max_llm_calls: 5
   max_model_fixes: 20
   temperature: 0.0
-  max_tokens: 2048
+  max_tokens: 2048            # reply length limit (not in the guide)
   goal_schema_retries: 1
 
 trajectories:
@@ -109,7 +110,7 @@ checks:
   far_box_max: 0.98
   dolly_size_change_max: 0.15
   dolly_radius_change_min: 0.8
-  edge_margin_px: 1           # a box touching this many pixels from the border is "cut"
+  edge_margin_px: 1           # a box touching this many pixels from the border is "cut" (not in the guide)
 
 # MPPI tracking in dynamic mode (not in the guide: the user asked for MPPI to track the offline reference
 # trajectories and correct them for obstacles). MPPI picks the position setpoints sent to RAPTOR's position

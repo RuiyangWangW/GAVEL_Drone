@@ -112,6 +112,11 @@ class Geometry:
         return d[:, 0] >= np.linalg.norm(targets - points, axis=1) - margin
 
 
+def person_keep_out(cfg: dict) -> float:
+    """Radius of the disc around a person that grid paths avoid: the monitor's distance plus a margin."""
+    return cfg["monitor"]["min_person_distance"] + cfg["executor"]["path_person_margin"]
+
+
 # ----------------------------------------------------------------------------------------------------
 class Grid:
     """2-D grid over the scene at one height: clearance, inside-the-house flag, connectivity."""
