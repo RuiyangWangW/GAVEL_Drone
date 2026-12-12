@@ -8,6 +8,7 @@ CFG = load_config()
 def frame(top, bottom, body_top, body_bottom, H=90, margin=1):
     return {"pixels": 500, "top": top, "bottom": bottom, "height": (bottom - top + 1) / H,
             "body_top": body_top, "body_bottom": body_bottom, "body_height": (body_bottom - body_top + 1) / H,
+            "body_height_in_frame": (min(body_bottom, H - 1) - max(body_top, 0) + 1) / H,
             "body_cut_bottom": body_bottom >= H - 1 - margin, "body_head_in_frame": body_top > margin}
 
 
@@ -55,6 +56,14 @@ def test_dolly_size_is_the_projected_body():
     frames = [frame(10, 70 - k, 10, 79) for k in range(0, 13, 3)]
     d = dolly(frames, [2.0, 2.5, 3.0], CFG)
     assert d["pass"] and d["size_change"] == 0.0 and d["visible_size_change"] > 0.15
+
+
+def test_dolly_from_close_measures_the_frame():
+    """From a close cell the feet project far below the frame (rows 259 to 243 along a dolly from 1 m to 2 m,
+    and more with the drone a few cm low): the whole body changes by 19%, the person in the frame does not."""
+    frames = [frame(28, 89, 28, 259 - k) for k in (0, 16, -30, 10)]
+    d = dolly(frames, [1.0, 1.5, 2.0], CFG)
+    assert d["pass"] and d["size_change"] == 0.0 and d["whole_body_size_change"] > 0.15
 
 
 def test_dolly_whose_body_grows_fails():

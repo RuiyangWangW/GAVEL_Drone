@@ -1,8 +1,10 @@
 """Run the test suite without video and summarise it.
 
     python -m camdrone.eval --suite configs/suite.yaml [--scene SCENE] [--planner llm|mock] [--mode dynamic|kinematic] [--name NAME]
+        [--instructions N ...]
 
 --scene runs the suite in another scene than the suite file's (the default name then includes the scene).
+--instructions runs only the instructions with these suite numbers (1-12), keeping the numbers in the case names.
 
 Appends one result per case to outputs/eval/<name>/results.jsonl (cases already there with one of the four
 outcomes are skipped, so an interrupted suite resumes; cases that ended in an error run again) and writes
@@ -178,6 +180,7 @@ def main():
     ap.add_argument("--planner")
     ap.add_argument("--mode")
     ap.add_argument("--name", default=None)
+    ap.add_argument("--instructions", type=int, nargs="*", help="suite numbers of the instructions to run (default: all)")
     ap.add_argument("--config", default=str(DEFAULT))
     args = ap.parse_args()
     suite = yaml.safe_load(Path(args.suite).read_text())
@@ -198,7 +201,7 @@ def main():
             done[r["case"]] = r
     (out / "suite.json").write_text(json.dumps({**suite, "versions": versions()}, indent=1))
     cases = [(i, c, p, s) for p in suite["placements"] for s in suite["seeds"]
-             for i, c in enumerate(suite["instructions"], 1)]
+             for i, c in enumerate(suite["instructions"], 1) if not args.instructions or i in args.instructions]
     pending = [(i, c, p, s) for i, c, p, s in cases if done.get(case_key(i, p, s), {}).get("outcome") in (None, "error")]
     started, llm = False, None
     if pending and suite["planner"] == "llm":

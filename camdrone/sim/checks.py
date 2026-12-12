@@ -81,15 +81,17 @@ def check_shot(world: World, flight: Flight, rec: SegmentRecord, cfg: dict) -> d
 
 
 def dolly(frames: list, radii: list, cfg: dict) -> dict:
-    """The person keeps its size while the radius changes. The size is the projected whole body, as for shot
-    size (furniture hiding the legs changes the visible box as the drone moves; the user's choice); the
-    visible box's change is recorded too."""
+    """The person keeps its size while the radius changes. The size is the projected whole body clipped to the
+    frame: the guide's visible box, with what furniture hides counted as seen (the user's choice for shot
+    size). Not the whole body: from a close cell the feet project far below the frame, where a few cm of
+    flight height change their row by several percent of the body. The other two sizes are recorded too."""
     c = cfg["checks"]
     change = lambda h: (max(h) - min(h)) / h[0] if h else float("inf")
-    size = change([f["body_height"] for f in frames])
+    size = change([f["body_height_in_frame"] for f in frames])
     radius_change = abs(radii[-1] - radii[0]) if len(radii) >= 2 else 0.0
     return {"pass": size < c["dolly_size_change_max"] and radius_change >= c["dolly_radius_change_min"],
             "size_change": round(size, 3), "radius_change_m": round(radius_change, 3),
+            "whole_body_size_change": round(change([f["body_height"] for f in frames]), 3),
             "visible_size_change": round(change([f["height"] for f in frames]), 3)}
 
 

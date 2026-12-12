@@ -114,6 +114,7 @@ class CheckRenderer:
         return {"pixels": count, "centroid_x": float(cols.mean() + 0.5) / self.W,
                 "top": top, "bottom": bottom, "height": (bottom - top + 1) / self.H,
                 "body_top": head, "body_bottom": feet, "body_height": (feet - head + 1) / self.H,
+                "body_height_in_frame": (min(feet, self.H - 1) - max(head, 0) + 1) / self.H,
                 "body_cut_bottom": feet >= self.H - 1 - self.margin, "body_head_in_frame": head > self.margin}
 
 
