@@ -47,6 +47,20 @@ def test_activity_glb_has_one_mesh_per_frame():
     assert len(first["meshes"]) == 1
 
 
+def test_activity_hair_keeps_its_colour():
+    """The scaled hair texture keeps the colour of its transparent texels: hyperlux shows them (person.py)."""
+    from io import BytesIO
+    from PIL import Image
+    gltf, binary = P._read_glb(P.load("wave").glb(first_only=True))
+    im = next(i for i in gltf["images"] if i["mimeType"] == "image/png")
+    bv = gltf["bufferViews"][im["bufferView"]]
+    s = bv.get("byteOffset", 0)
+    a = np.asarray(Image.open(BytesIO(binary[s:s + bv["byteLength"]])))
+    assert a.shape == (P.TEXTURE, P.TEXTURE, 4)
+    clear = a[..., 3] == 0
+    assert clear.any() and a[clear][:, :3].mean() > 15     # human.glb: 27; premultiplied resizing made them 0
+
+
 def _heights(frames: int, k: int) -> np.ndarray:
     """Where each frame's part sits (m, along z) when the coordinates show frame k."""
     c = P.coordinates(frames, k)

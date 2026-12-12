@@ -166,7 +166,11 @@ def _small_image(im: dict, gltf: dict, binary: bytes, g: dict, blob: bytearray) 
     img = Image.open(io.BytesIO(binary[start:start + bv["byteLength"]]))
     out = io.BytesIO()
     png = im["mimeType"] == "image/png"
-    img.resize((TEXTURE, TEXTURE), Image.LANCZOS).save(out, format="PNG" if png else "JPEG", quality=95)
+    # Each channel on its own: Pillow resizes RGBA premultiplied, which blackens the colour of transparent texels.
+    # Every hair texel is under the 0.5 alpha cutoff, and hyperlux draws the hair layer behind the first one opaque
+    # whatever its alpha, so those colours show (black streaks in the hair).
+    small = Image.merge(img.mode, [c.resize((TEXTURE, TEXTURE), Image.LANCZOS) for c in img.split()])
+    small.save(out, format="PNG" if png else "JPEG", quality=95)
     while len(blob) % 4:
         blob.append(0)
     g["bufferViews"].append({"buffer": 0, "byteOffset": len(blob), "byteLength": out.tell()})
@@ -177,7 +181,7 @@ def _small_image(im: dict, gltf: dict, binary: bytes, g: dict, blob: bytearray) 
 def _write_glb(name: str, first_only: bool) -> Path:
     act = load(name)
     key = hashlib.sha1((ASSETS / f"{name}.npz").read_bytes() + (ASSETS / "skin.npz").read_bytes()
-                       + HUMAN_GLB.read_bytes() + f"{COORDINATES} {HIDDEN} {TEXTURE}".encode()).hexdigest()[:12]
+                       + HUMAN_GLB.read_bytes() + f"{COORDINATES} {HIDDEN} {TEXTURE} per-channel".encode()).hexdigest()[:12]
     out = CACHE / f"{name}{'_first' if first_only else ''}_{key}.glb"
     if out.exists():
         return out

@@ -135,7 +135,7 @@ exporter "Khronos glTF Blender I/O" 4.5.49. The scripts are outside the repo in
     and the skin matrices of the pose `human.glb` was built from (idle frame 1, normalised as above).
 - **Use:** `camdrone/sim/person.py` skins the frames (linear blend skinning; it reproduces Blender's armature
   deformation to below 0.01 mm), maps them onto `human.glb`'s vertices and writes one GLB per activity with
-  one mesh per frame that reuses `human.glb`'s materials, with its textures scaled to 256x256: hyperlux keeps a
+  one mesh per frame that reuses `human.glb`'s materials, with its textures scaled to 256x256 (each colour channel and the alpha on their own): hyperlux keeps a
   copy of the textures for every frame (cached in `outputs/cache/person/`).
 
 ## Licence text (MIT)
