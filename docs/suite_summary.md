@@ -31,6 +31,7 @@ Scene ProcTHOR-Train-72, planner llm, mode dynamic, 72 runs (12 instructions x 2
 | Search says | Pipeline says | Meaning | Count |
 |---|---|---|---|
 | Reachable | success | Correct | 58 |
+| Reachable | success with the search's plan | The planner missed; the search's plan was flown (listed below) | 0 |
 | Reachable | anything else | A miss (listed below) | 0 |
 | Unreachable | infeasible | Correct refusal | 14 |
 | Unreachable | success | A verifier bug (must be zero) | 0 |
@@ -41,6 +42,7 @@ Scene ProcTHOR-Train-72, planner llm, mode dynamic, 72 runs (12 instructions x 2
 - Plans that needed a model-derived repair: 0 of 72 (0%)
 - Plans that needed LLM feedback (more than one planning call): 15 of 72 (21%)
 - Mean planning calls per run: 1.83
+- Flown with the graph search's plan after the planner found none: 0 of 72
 - Goal extraction: llm 72
 
 ## Goals against the suite table
@@ -56,14 +58,16 @@ Scene ProcTHOR-Train-72, planner llm, mode dynamic, 72 runs (12 instructions x 2
 
 ## Flight
 
-- Flights: 58; largest tracking error 0.151 m; mean RMS tracking error 0.039 m
-- Mean flight duration 27.4 s
+- Flights: 58; largest tracking error 0.103 m; mean RMS tracking error 0.035 m
+- Mean flight duration 29.3 s
+- Largest tilt 8.7 deg; mean RMS roll/pitch rate 6.4 deg/s
+- Closest to an obstacle 0.449 m (outside take-off and touch-down); closest to the person 0.925 m
 
 ## Failed cases
 
-- #3 near_wall seed 0 (correct refusal): infeasible - blocked_cell: ARCRIGHT from (far, left, high) is blocked: the cell (far, back, high) is not free
-- #3 near_wall seed 1 (correct refusal): infeasible - unmet goals: {'person': 'person_1', 'shot': 'photo', 'view': {'dist': 'far', 'side': 'back'}}
-- #3 near_wall seed 2 (correct refusal): infeasible - blocked_cell: ARCRIGHT from (far, front, eye) is blocked: the cell (far, left, eye) is not free
+- #3 near_wall seed 0 (correct refusal): infeasible - blocked_cell: ARCLEFT from (far, right, high) is blocked: the cell (far, back, high) is not free
+- #3 near_wall seed 1 (correct refusal): infeasible - blocked_cell: LOWER from (far, left, high) is blocked: the cell (far, left, eye) is not free
+- #3 near_wall seed 2 (correct refusal): infeasible - unmet goals: {'person': 'person_1', 'shot': 'photo', 'view': {'dist': 'far', 'side': 'back'}}
 - #3 open seed 1 (correct refusal): infeasible - blocked_cell: PULLOUT from (medium, back, high) is blocked: the cell (far, back, high) is not free
 - #3 open seed 2 (correct refusal): infeasible - blocked_cell: PULLOUT from (medium, back, low) is blocked: the cell (far, back, low) is not free
 - #6 near_wall seed 0 (correct refusal): infeasible - blocked_segment: ORBIT at dist far, level low is blocked: the arc from (far, front, low) to (far, left, low) is blocked by an obstacle
@@ -72,6 +76,6 @@ Scene ProcTHOR-Train-72, planner llm, mode dynamic, 72 runs (12 instructions x 2
 - #10 near_wall seed 0 (correct refusal): infeasible - blocked_segment: ORBIT at dist far, level eye is blocked: the arc from (far, front, eye) to (far, left, eye) is blocked by an obstacle
 - #10 near_wall seed 1 (correct refusal): infeasible - blocked_cell: ORBIT at dist medium, level low is blocked: the cell (medium, back, low) is not free
 - #10 near_wall seed 2 (correct refusal): infeasible - blocked_cell: ORBIT at dist medium, level low is blocked: the cell (medium, back, low) is not free
-- #12 near_wall seed 0 (correct refusal): infeasible - blocked_cell: ARCLEFT from (far, right, eye) is blocked: the cell (far, back, eye) is not free
+- #12 near_wall seed 0 (correct refusal): infeasible - blocked_cell: ARCRIGHT from (far, left, high) is blocked: the cell (far, back, high) is not free
 - #12 near_wall seed 1 (correct refusal): infeasible - blocked_cell: ARCRIGHT from (close, left, eye) is blocked: the cell (close, back, eye) is not free
 - #12 near_wall seed 2 (correct refusal): infeasible - blocked_cell: ARCRIGHT from (close, left, eye) is blocked: the cell (close, back, eye) is not free

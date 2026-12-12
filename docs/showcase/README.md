@@ -9,8 +9,9 @@ Verified plan (the LLM's first plan, one call, no repair):
 TAKEOFF, NAVIGATETO(person_1), STARTRECORDING, ORBIT(person_1), STOPRECORDING, PULLOUT(person_1), TAKEPHOTO(person_1), LAND
 
 Videos: `outputs/m7_showcase/onboard.mp4` (680 frames: the recorded part of the flight, then the photo held for 1.5 s) and
-`outputs/m7_showcase/third_person.mp4` (1175 frames, the whole 47 s flight). `outputs` links to
-`/mnt/check/ruiyangw/gavel_drone/outputs`.
+`outputs/m7_showcase/third_person.mp4` (1175 frames, the whole 47 s flight). They were deleted in the final clean-up:
+they show the flight before the steady-flight changes (15e0bb9). Demo 01 (`outputs/demos/01_dance_orbit_photo`) flies
+the same instruction in the same world. The stills below are kept.
 
 Result (result.json): outcome success; ORBIT sweep 360.3 deg, person visible and centred in all 128 checked
 frames, medium shot (box height 0.82); TAKEPHOTO far shot (box height 0.78, feet in frame); end pose errors
