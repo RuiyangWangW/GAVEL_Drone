@@ -1,0 +1,8 @@
+# The held-out test: scenes, spots, activities and instructions that were not used while building the system.
+# Scenes: 8 of hyperlux's 162 HSSD and 4 of its 197 ProcTHOR houses not used before, drawn with random.Random(20261216).
+# Each spot is a random floor position and heading (seated activities: one of the seats of the scene); the activity and
+# the instructions are drawn by the seed below. Nothing was looked at or replaced after the draw.
+instructions: [configs/heldout_instructions.yaml]
+scenes: [HSSD-102816051, HSSD-106878915_174887025, HSSD-104348010_171512832, HSSD-108294624_176710203, HSSD-107734479_176000442, HSSD-108736851_177263586, HSSD-107734158_175999998, HSSD-107734080_175999881, ProcTHOR-Train-41, ProcTHOR-Train-160, ProcTHOR-Train-65, ProcTHOR-Train-16]
+activities: [stand, wave, dance, cheer, clap, stretch, phone, talk, sit, sit_wave]
+random: {seed: 20261216, spots_per_scene: 3, instructions_per_spot: 10}
