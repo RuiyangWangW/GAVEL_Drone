@@ -1,5 +1,4 @@
 """Shot size on the projected whole body: furniture may hide the legs, not the head."""
-import math
 
 from camdrone.config import load_config
 from camdrone.sim.checks import dolly, shot_size
@@ -7,9 +6,7 @@ from camdrone.sim.checks import dolly, shot_size
 CFG = load_config()
 
 
-def lens(radii, start=40.0):
-    """The lens of a dolly zoom: distance x tan(fov / 2) stays constant."""
-    return [2 * math.degrees(math.atan(math.tan(math.radians(start) / 2) * radii[0] / r)) for r in radii]
+KEPT = [1.5, 1.5, 1.5]       # the picture stays 1.5 m high at the person: the lens of a dolly zoom
 
 
 def frame(top, bottom, body_top, body_bottom, H=90, margin=1):
@@ -61,7 +58,7 @@ def test_dolly_size_is_the_projected_body():
     """A table hides more of the legs as the drone backs off: the visible box shrinks by 20%, the body keeps
     its projected size; the radius changes by 1 m."""
     frames = [frame(10, 70 - k, 10, 79) for k in range(0, 13, 3)]
-    d = dolly(frames, [2.0, 2.5, 3.0], lens([2.0, 2.5, 3.0]), CFG)
+    d = dolly(frames, [2.0, 2.5, 3.0], KEPT, CFG)
     assert d["pass"] and d["size_change"] == 0.0 and d["visible_size_change"] > 0.15
 
 
@@ -69,19 +66,19 @@ def test_dolly_from_close_measures_the_frame():
     """From a close cell the feet project far below the frame (rows 259 to 243 along a dolly from 1 m to 2 m,
     and more with the drone a few cm low): the whole body changes by 19%, the person in the frame does not."""
     frames = [frame(28, 89, 28, 259 - k) for k in (0, 16, -30, 10)]
-    d = dolly(frames, [1.0, 1.5, 2.0], lens([1.0, 1.5, 2.0]), CFG)
+    d = dolly(frames, [1.0, 1.5, 2.0], KEPT, CFG)
     assert d["pass"] and d["size_change"] == 0.0 and d["whole_body_size_change"] > 0.15
 
 
 def test_dolly_whose_body_grows_fails():
     frames = [frame(10, 79, 10, 79), frame(5, 85, 5, 85)]          # the drone lagged behind the lens
-    assert not dolly(frames, [2.0, 3.0], lens([2.0, 3.0]), CFG)["pass"]
-    assert not dolly([frame(10, 79, 10, 79)] * 2, [2.0, 2.5], lens([2.0, 2.5]), CFG)["pass"]   # 0.5 m: not a dolly
+    assert not dolly(frames, [2.0, 3.0], KEPT[:2], CFG)["pass"]
+    assert not dolly([frame(10, 79, 10, 79)] * 2, [2.0, 2.5], KEPT[:2], CFG)["pass"]   # 0.5 m: not a dolly
 
 
 def test_backing_away_without_the_zoom_is_not_a_dolly():
     """Starting close, the feet are below the frame: the person's size in the picture barely changes (13%), but the
     lens did not follow the distance."""
     frames = [frame(28, 89, 28, 259), frame(36, 89, 36, 180)]
-    d = dolly(frames, [1.0, 2.0], [40.0, 40.0], CFG)
+    d = dolly(frames, [1.0, 2.0], [0.7, 1.4], CFG)
     assert d["size_change"] < 0.15 and d["lens_change"] == 1.0 and not d["pass"]

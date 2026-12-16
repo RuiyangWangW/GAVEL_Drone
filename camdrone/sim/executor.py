@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..trajectories import Builder, Segment
+from ..trajectories import Builder, Segment, view_height
 from ..world import World
 from . import drone as drone_mod
 from . import person as person_mod
@@ -213,7 +213,7 @@ class SegmentRecord:
     photo_check: dict | None = None    # the photo frame (TAKEPHOTO)
     positions: list = field(default_factory=list)   # drone positions at every frame of this segment
     radii: list = field(default_factory=list)
-    vfovs: list = field(default_factory=list)       # the lens at the same frames
+    view_heights: list = field(default_factory=list)   # m of the upright person the picture is high, same frames
 
 
 @dataclass
@@ -368,7 +368,7 @@ class Executor:
         if seg.person is not None:
             pp = self.world.persons[seg.person].position
             rec.radii.append(float(np.hypot(self.p[0] - pp[0], self.p[1] - pp[1])))
-            rec.vfovs.append(float(seg.vfov[j]))
+            rec.view_heights.append(float(view_height(rec.radii[-1], cam[2] - seg.aim[j][2], seg.vfov[j])))
         if self.video is not None:
             prev = (self.p_prev - (0.0, 0.0, self.cfg["camera"]["mount_below_drone"]), self.p_prev, self.q_prev)
             onboard, third = self.video.render(cam, seg.aim[j], seg.vfov[j], self.p, self.q, self.rpm(), prev, self.dt,

@@ -1,2 +1,3 @@
-# The instructions used during development, for python -m camdrone.eval --reading-only.
-instructions: [configs/guide_instructions.yaml, configs/extra_instructions.yaml]
+# The instructions the prompt is developed on, for python -m camdrone.eval --reading-only. heldout_instructions.yaml
+# belongs here since its misreadings have been looked at.
+instructions: [configs/guide_instructions.yaml, configs/extra_instructions.yaml, configs/heldout_instructions.yaml]

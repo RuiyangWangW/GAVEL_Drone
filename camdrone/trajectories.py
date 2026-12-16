@@ -47,6 +47,13 @@ class Segment:
         return len(self.pos)
 
 
+def view_height(r, dz, vfov_deg):
+    """Metres of an upright person the picture is high: distance x lens, for a camera at horizontal distance r and dz
+    above its aim point. Looking down (or up) foreshortens the person, by the cosine of the pitch, and lengthens the
+    line of sight by the same factor."""
+    return 2 * np.tan(np.radians(vfov_deg) / 2) * (r ** 2 + dz ** 2) / r
+
+
 class Builder:
     def __init__(self, world: World, grid, cfg: dict, dt: float, field):
         """grid: the 2-D clearance grid at eye height (with the person's keep-out); field: the 3-D clearance
@@ -125,9 +132,11 @@ class Builder:
         pos = self.point(pid, r, az, h)
         aim = self.aim(pid, a.dist)[None] + s[:, None] * (self.aim(pid, b.dist) - self.aim(pid, a.dist))[None]
         if step_name == "DOLLYZOOM":
-            # the person keeps size and place in frame: the lens follows the radius, the aim point stays put
-            vfov = np.degrees(2 * np.arctan(math.tan(math.radians(self.vfov0) / 2) * r0 / r))
+            # the person keeps size and place in frame: the lens follows the distance, the aim point stays put
             aim = np.repeat(self.aim(pid, a.dist)[None], len(s), 0)
+            dz = pos[:, 2] - self.cfg["camera"]["mount_below_drone"] - aim[:, 2]
+            seen = view_height(r, dz, self.vfov0)
+            vfov = np.degrees(2 * np.arctan(math.tan(math.radians(self.vfov0) / 2) * seen[0] / seen))
         else:
             vfov = np.full(len(s), self.vfov0)
         return pos, self.face_yaw(pid, pos), aim, vfov, {"radius": r}

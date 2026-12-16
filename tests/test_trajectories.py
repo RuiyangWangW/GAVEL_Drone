@@ -78,14 +78,30 @@ def test_pushin_duration_and_aim(builder):
     assert push.aim[0][2] == pytest.approx(0.72 * 1.7) and push.aim[-1][2] == pytest.approx(0.92 * 1.7)
 
 
+def size_in_picture(seg):
+    """The share of the picture's height that 10 cm of the person around the aim point takes, by a pinhole camera."""
+    cam = seg.pos - (0.0, 0.0, 0.10)
+    fwd = seg.aim - cam
+    fwd /= np.linalg.norm(fwd, axis=1, keepdims=True)
+    right = np.cross(fwd, (0.0, 0.0, 1.0))
+    up = np.cross(right / np.linalg.norm(right, axis=1, keepdims=True), fwd)
+    row = lambda p: ((p - cam) * up).sum(1) / ((p - cam) * fwd).sum(1)
+    half = np.array([0.0, 0.0, 0.05])
+    return (row(seg.aim + half) - row(seg.aim - half)) / (2 * np.tan(np.radians(seg.vfov) / 2))
+
+
+def test_dolly_zoom_from_close_and_high_keeps_the_person_size(builder):
+    """The camera looks down by 33 degrees at first and by 18 at the end."""
+    segs = builder.build(S("TAKEOFF", "NAVIGATETO", "RISE", "PUSHIN", "STARTRECORDING", "DOLLYZOOM", "STOPRECORDING", "LAND"))
+    size = size_in_picture(by_name(segs, "DOLLYZOOM"))
+    assert np.ptp(size) < 2e-3 * size[0]
+
+
 def test_dolly_zoom_lens_keeps_the_person_size(builder):
     segs = builder.build(S("TAKEOFF", "NAVIGATETO", "STARTRECORDING", "DOLLYZOOM", "HOLD", "STOPRECORDING", "LAND"))
     dz = by_name(segs, "DOLLYZOOM")
-    r = np.hypot(dz.pos[:, 0], dz.pos[:, 1])
     vfov0 = 40.0
-    expect = np.degrees(2 * np.arctan(np.tan(np.radians(vfov0) / 2) * 2.0 / r))
-    assert np.allclose(dz.vfov, expect)
-    assert np.allclose(np.tan(np.radians(dz.vfov) / 2) * r, np.tan(np.radians(vfov0) / 2) * 2.0)   # constant size
+    assert dz.vfov[0] == pytest.approx(vfov0) and np.ptp(size_in_picture(dz)) < 1e-3 * size_in_picture(dz)[0]
     assert np.allclose(dz.aim, dz.aim[0])                        # the aim point stays put during the zoom
     reset = by_name(segs, "LENSRESET")                            # recording continues: eased lens reset
     assert len(reset.vfov) * DT == pytest.approx(1.5, abs=DT) and reset.vfov[-1] == pytest.approx(vfov0)

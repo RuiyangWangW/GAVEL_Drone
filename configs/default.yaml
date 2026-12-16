@@ -143,8 +143,8 @@ checks:
   dolly_size_change_max: 0.15 # of the projected whole body clipped to the frame (hidden legs count as seen, the user's
                               # choice for shot size; the guide measures the visible box)
   dolly_radius_change_min: 0.8
-  dolly_lens_change_max: 0.15 # change of distance x tan(fov / 2), which a dolly zoom keeps constant; moving without the
-                              # zoom changes it by 50-100% (not in the guide)
+  dolly_lens_change_max: 0.15 # change of the metres of the person the picture is high, which a dolly zoom keeps constant;
+                              # moving without the zoom changes it by 50-100% (not in the guide)
   edge_margin_px: 1           # a box touching this many pixels from the border is "cut" (not in the guide)
 
 # MPPI tracking in dynamic mode (not in the guide: the user asked for MPPI to track the offline reference

@@ -15,6 +15,7 @@ import json
 import random
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import yaml
@@ -70,8 +71,9 @@ def read_only(test: dict, name: str, cfg: dict):
     llm = make_llm(cfg, out / "llm_log.jsonl")
     llm.log_path.write_text("")
     truth, right, lines = load_truth([REPO / p for p in test["instructions"]]), 0, []
-    for text, t in truth.items():
-        goal = extract(text, ["person_1"], llm).to_dict()
+    with ThreadPoolExecutor(8) as pool:
+        goals = pool.map(lambda text: extract(text, ["person_1"], llm).to_dict(), truth)
+    for (text, t), goal in zip(truth.items(), goals):
         ok = read_correctly(goal, t)
         right += ok
         if not ok:
