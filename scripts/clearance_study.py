@@ -2,8 +2,9 @@
 
     python scripts/clearance_study.py configs/heldout.yaml 0.20 [--shard 0/4]
 
-Builds every world of the test again with affordance.min_clearance set to the given value, at the same spot, and asks
-the planner whether the true request (any accepted reading) has a plan. Worlds go to outputs/clearance/<value>/.
+Builds every world of the test again with affordance.min_clearance set to the given value, with the person and the pad
+at the same spots, and asks the planner whether the true request (any accepted reading) has a plan. Worlds go to
+outputs/clearance/<value>/.
 """
 import argparse
 import copy
@@ -39,7 +40,7 @@ for w in worlds:
     now, _ = ensure_world(scene, placement, seed, cfg, activity)
     d = out / scene / f"{placement}_{activity}_s{seed}"
     if not (d / "world.json").exists():
-        setup_world(scene, placement, seed, small, d, now.lattice["level_height"]["high"], activity)
+        setup_world(scene, placement, seed, small, d, now.lattice["level_height"]["high"], activity, now.start_pad)
     then = World.load(d / "world.json")
     assert then.persons["person_1"].position == now.persons["person_1"].position
     possible = lambda world, c, t: any(g and Planner(world, c).plan(g) is not None for g in t["readings"])

@@ -1,57 +1,73 @@
-# The demo videos (python -m camdrone.demos): the person doing an activity on the spot in several scenes, the
-# drone filming a different instruction in each. Real LLM, dynamic mode, video; outputs/demos/<NN>_<name>/.
-# placement: open, near_wall, or seat (seated activities sit on a chair or sofa of the scene); seed: 0 if not given.
+# The demo videos (python -m camdrone.demos), picked by scripts/pick_demos.py:
+# One demo per activity: the first run, in the order of the test, that was filmed as asked with at least two shots, from a spot where an outside camera can see the flight, with an instruction no earlier demo has. An activity without such a run in the first folder takes it from the next one.
 demos:
-  - name: dance_orbit_photo
-    scene: ProcTHOR-Train-72
-    placement: open
-    activity: dance
-    instruction: Record a video orbiting me while I dance, then take a full-body photo.
-  - name: wave_closeup_rise
-    scene: HSSD-102816786
-    placement: open
-    activity: wave
-    instruction: Take a close-up photo of me from my left, then record a video that rises above me.
-  - name: sofa_photo_arc
-    scene: ProcTHOR-Train-72
-    placement: seat
-    activity: sit
-    instruction: Take a picture of me from the front, then record a video arcing right.
-  - name: cheer_dollyzoom
-    scene: HSSD-106879080_174887211
-    placement: open
-    seed: 1
-    activity: cheer
-    instruction: Film a dolly zoom on me, then take a photo of me from the front.
-  - name: phone_pushin
-    scene: HSSD-104348082_171512994
-    placement: near_wall
-    activity: phone
-    instruction: Record a video that pushes in to a close-up.
-  - name: clap_video_above
-    scene: HSSD-108736872_177263607
-    placement: open
-    activity: clap
-    instruction: Record a short video of me, then get a portrait of me from above.
-  - name: armchair_wave_closeup_video
-    scene: HSSD-108736872_177263607
-    placement: seat
-    seed: 1
-    activity: sit_wave
-    instruction: Take a close-up photo of me, then record a short video.
-  - name: stretch_front_back
-    scene: HSSD-106878945_174887058
-    placement: open
-    seed: 2
-    activity: stretch
-    instruction: Take a full-body picture of me from the front, then one from behind.
-  - name: talk_arcleft_closeup
-    scene: ProcTHOR-Train-72
-    placement: near_wall
-    activity: talk
-    instruction: Record a video arcing left around me, then take a close-up photo.
-  - name: dance_orbit_pushin
-    scene: HSSD-105515430_173104494
-    placement: open
-    activity: dance
-    instruction: Record a video orbiting me, then push in to a close-up.
+- name: stand_photo_photo
+  from: heldout2/HSSD-106366104_174226332/random_stand_s0/42
+  scene: HSSD-106366104_174226332
+  placement: random
+  seed: 0
+  activity: stand
+  instruction: Come in until you've only got my head and shoulders, then snap. Then go up high and snap another of me, I'll be lying on the rug.
+- name: wave_photo_arcleft
+  from: heldout2/HSSD-104862660_172226844/random_wave_s2/06
+  scene: HSSD-104862660_172226844
+  placement: random
+  seed: 2
+  activity: wave
+  instruction: Before anything else do a portrait from the front. After that, start filming and swing from there round to my right-hand side.
+- name: dance_pushin_pullout_pushin
+  from: heldout/HSSD-106878915_174887025/random_dance_s0/56
+  scene: HSSD-106878915_174887025
+  placement: random
+  seed: 0
+  activity: dance
+  instruction: Come closer, back off, come closer again, and keep the camera running, I'm juggling.
+- name: cheer_photo_rise
+  from: heldout2/HSSD-105515286_173104287/random_cheer_s1/30
+  scene: HSSD-105515286_173104287
+  placement: random
+  seed: 1
+  activity: cheer
+  instruction: Low angle, my left, photo. From the same spot, roll camera and go up until you're looking down on me.
+- name: clap_arcleft_photo
+  from: heldout2/ProcTHOR-Train-11/random_clap_s0/26
+  scene: ProcTHOR-Train-11
+  placement: random
+  seed: 0
+  activity: clap
+  instruction: Start at my right and, camera running, arc off to your left while I stretch. After that, a photo from the front.
+- name: stretch_orbit_photo
+  from: suite/ProcTHOR-Train-72/open_stretch_s0/10
+  scene: ProcTHOR-Train-72
+  placement: open
+  seed: 0
+  activity: stretch
+  instruction: Record a video orbiting me, then take a full-body photo.
+- name: phone_photo_pullout
+  from: heldout2/HSSD-102816216/random_phone_s1/11
+  scene: HSSD-102816216
+  placement: random
+  seed: 1
+  activity: phone
+  instruction: My good side is the left one, so that's where I want you. Photo first, head and shoulders, me pretending to be on the phone, and then from there film me while you back away.
+- name: talk_pushin_hold_rise
+  from: heldout2/HSSD-102344469/random_talk_s1/07
+  scene: HSSD-102344469
+  placement: random
+  seed: 1
+  activity: talk
+  instruction: Dolly in, wide to close-up, eye level. Cut. Then a separate locked-off clip from behind. Then crane up, finishing on a high angle.
+- name: sit_photo_arcright
+  from: suite/ProcTHOR-Train-72/seat_sit_s0/11
+  scene: ProcTHOR-Train-72
+  placement: seat
+  seed: 0
+  activity: sit
+  instruction: Take a photo of me from the front, then record a video arcing right.
+- name: sit_wave_photo_arcright
+  from: heldout/HSSD-108736851_177263586/seat_sit_wave_s1/38
+  scene: HSSD-108736851_177263586
+  placement: seat
+  seed: 1
+  activity: sit_wave
+  instruction: Snap me sitting on the chair from the front, and then film me while you move round from there to my left side.

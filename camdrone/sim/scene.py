@@ -509,7 +509,8 @@ def plot_world(world: World, grid: Grid, path: Path):
 
 
 def setup_world(scene_name: str, placement: str, seed: int, cfg: dict, out_dir: Path, high: float | None = None,
-                activity: str = person_mod.STAND) -> World:
+                activity: str = person_mod.STAND, pad: tuple | None = None) -> World:
+    """pad: where the drone starts; chosen when not given."""
     t0 = time.time()
     out_dir.mkdir(parents=True, exist_ok=True)
     af = cfg["affordance"]
@@ -553,7 +554,7 @@ def setup_world(scene_name: str, placement: str, seed: int, cfg: dict, out_dir: 
             if comp.sum() > best.sum():
                 best = comp
         near = best
-    world.start_pad = choose_pad(geo, grid, near, world, "person_1", cfg)
+    world.start_pad = pad or choose_pad(geo, grid, near, world, "person_1", cfg)
     component = grid.component(world.start_pad)
     detail = affordances(world, "person_1", geo, grid, component, cfg)
     world.extra = {"placement": place, "ceiling_z": ceiling, "cells": detail, "grid_file": "grid.npz",
