@@ -1,0 +1,6 @@
+# The second held-out test, for the code after the fixes the first one led to: 12 more unused houses (8 of 154 HSSD, 4 of
+# 193 ProcTHOR, drawn with random.Random(20261217)) and the second set of instructions. See heldout.yaml.
+instructions: [configs/heldout2_instructions.yaml]
+scenes: [HSSD-102816216, HSSD-108736611_177263226, HSSD-105515286_173104287, HSSD-106366263_174226557, HSSD-102344469, HSSD-104862660_172226844, HSSD-106366104_174226332, HSSD-103997799_171031002, ProcTHOR-Train-198, ProcTHOR-Train-9, ProcTHOR-Train-87, ProcTHOR-Train-11]
+activities: [stand, wave, dance, cheer, clap, stretch, phone, talk, sit, sit_wave]
+random: {seed: 20261217, spots_per_scene: 3, instructions_per_spot: 10}
