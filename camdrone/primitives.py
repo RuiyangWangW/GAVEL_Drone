@@ -15,13 +15,12 @@ PRIMITIVES = FLIGHT + CAPTURE + MOVES
 WITH_PERSON = ("NAVIGATETO",) + CAPTURE + MOVES
 SHOT_OF = {"TAKEPHOTO": "photo", **{p: p.lower() for p in CAPTURE[1:] + MOVES}}
 SHOTS = tuple(SHOT_OF.values())     # photo, hold, orbit, dollyzoom, pushin, pullout, arcleft, arcright, rise, lower
-MOVE_SHOTS = tuple(p.lower() for p in MOVES)
-PRIMITIVE_OF_SHOT = {v: k for k, v in SHOT_OF.items()}
+
 
 @dataclass
 class Violation:
     kind: str          # needs_airborne, needs_facing, needs_recording, needs_not_recording, redundant,
-                       # no_home, lattice_end, blocked_cell, blocked_segment, malformed
+                       # no_home, lattice_end, blocked_cell, blocked_segment
     message: str
     data: dict = field(default_factory=dict)
 
@@ -131,9 +130,3 @@ def apply(state: State, step: dict, world: World) -> State:
         return moved
     shot = Capture(person, SHOT_OF[name], view, new, joined=state.motion == name)
     return replace(moved, captured=state.captured + (shot,), motion=name if name in MOVES else None)
-
-
-def end_view(state: State, step: dict, world: World) -> View | None:
-    """View after `step` (for trajectories); None when the drone faces no one afterwards."""
-    after = apply(state, step, world)
-    return after.view()

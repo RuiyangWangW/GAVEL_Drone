@@ -2,7 +2,7 @@
 
     python -m camdrone.demos [--demos configs/demos.yaml] [--only NAME ...]
 
-Each demo runs the whole pipeline (real LLM, dynamic mode) with video into outputs/demos/<NN>_<name>/:
+Each demo runs the whole pipeline (dynamic mode) with video into outputs/demos/<NN>_<name>/:
 demo.mp4 (third-person and onboard side by side, the whole flight), onboard.mp4 (what the drone recorded, photos
 held), third_person.mp4, photo_<n>.png and result.json. outputs/demos/README.md lists them.
 """
@@ -15,8 +15,8 @@ from pathlib import Path
 import yaml
 
 from .config import DEFAULT, REPO, load_config
-from .llm import LLM, ensure_server, stop_server
-from .run import run
+from .llm import ensure_server, stop_server
+from .run import make_llm, run
 
 OUT = REPO / "outputs" / "demos"
 
@@ -33,8 +33,8 @@ def index(demos: list, out: Path):
             rows.append(f"| {folder} | {d['scene']} | {d['activity']} | {d['instruction']} | | not run | |")
             continue
         r = json.loads(path.read_text())
-        plan = ", ".join(s["primitive"] + (f"({s['arg']})" if s.get("arg") else "") for s in r.get("plan_verified") or [])
-        checks = ", ".join(f"{c['primitive']} {'pass' if c['pass'] else 'FAIL'}" for c in r.get("checks", []))
+        plan = ", ".join(s["primitive"] + (f"({s['arg']})" if s.get("arg") else "") for s in r["plan"] or [])
+        checks = ", ".join(f"{c['primitive']} {'pass' if c['pass'] else 'FAIL'}" for c in r["checks"])
         rows.append(f"| {folder} | {d['scene']} ({d['placement']}) | {d['activity']} | {d['instruction']} | {plan} | "
                     f"{r['outcome']} | {checks} |")
     (out / "README.md").write_text("\n".join(rows) + "\n")
@@ -51,14 +51,13 @@ def main():
     demos = spec["demos"]
     OUT.mkdir(parents=True, exist_ok=True)
     started = ensure_server()
-    pc = cfg["planner"]
-    llm = LLM(OUT / "llm_log_tmp.jsonl", temperature=pc["temperature"], max_tokens=pc["max_tokens"])
+    llm = make_llm(cfg, None)
     try:
         for n, d in enumerate(demos, 1):
             if args.only and d["name"] not in args.only:
                 continue
-            r = run(d["instruction"], d["scene"], d["placement"], d.get("seed", 0), "llm", "dynamic", save_video=True,
-                    run_id=f"demos/{n:02d}_{d['name']}", cfg=cfg, llm=llm, activity=d["activity"])
+            r = run(d["instruction"], d["scene"], d["placement"], d.get("seed", 0), llm, cfg, d["activity"],
+                    save_video=True, run_id=f"demos/{n:02d}_{d['name']}")
             print(f"{n:02d}_{d['name']}: {r['outcome']}", flush=True)
             index(demos, OUT)
     finally:
