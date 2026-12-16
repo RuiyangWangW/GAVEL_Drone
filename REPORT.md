@@ -59,6 +59,9 @@ The first three are right answers.
 
 - The development and held-out 1 rows ran on commit 7b54db8, held-out 2 on 29b1714. The full tables, by activity, home
   and spot, are in [docs/results](docs/results).
+- The dolly zoom was corrected after the first two rows. On the final code, the development dolly zoom was flown again at
+  all 62 spots and passed at all of them. The held-out 1 shot that failed still fails its check, but for another reason:
+  the zoom now matches the distance within 2.5%, and the person crouches while cheering (open problem 4).
 - Cases without a usable spot were not run: 96 in development (no seat fits), 50 in held-out 1 and 120 in held-out 2
   (no seat fits, or no place for the landing pad). One of the 12 homes of held-out 2 had no usable spot at all.
 
@@ -153,7 +156,10 @@ this file's older version, at commit cc4d036.
 2. **No landing pad or seat fits in many places.** A third of the held-out 2 cases could not be set up: 60 had no free
    floor for the pad, and for 60 no seat fits the one seated pose (seat height about 43 cm, with a backrest).
 3. **Arcs cannot be requested with a free direction** (section 3.4).
-4. **The shot-size check misjudges a bowed head seen from above**, and medium shots of a seated person (section 3.4).
+4. **The size checks mistake the person's own movement for a camera error.** In both held-out failures the footage is
+   right: one person bows their head over a phone, the other crouches while cheering during a dolly zoom. The checks
+   should measure the camera alone, with the person in a fixed pose. They were left as they are because the final test
+   had already run. Medium shots of a seated person need their own size rule (section 3.4).
 5. **The drone knows the room and the person from the simulator.** Nothing is sensed on board. There is one person, who
    does not walk around.
 6. **A real 12 cm drone has not been simulated.** It would need its own mass, motors and controller. The clearance study
