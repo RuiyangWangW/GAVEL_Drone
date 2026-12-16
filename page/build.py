@@ -15,7 +15,7 @@ from pathlib import Path
 import imageio.v2 as imageio
 import numpy as np
 
-from camdrone.world import World, goals_from_dicts
+from camdrone.world import World
 
 PAGE = Path(__file__).resolve().parent
 REPO = PAGE.parent
@@ -24,22 +24,28 @@ REPO = PAGE.parent
 def video(src: Path, dst: Path, left: int):
     """One half of demo.mp4 (third person left, onboard camera right), small enough for the web."""
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-vf", f"crop=960:540:{left}:0", "-an", "-c:v", "libx264",
-                    "-preset", "slow", "-crf", "27", "-g", "25", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(dst)], check=True)
+                    "-preset", "slow", "-crf", "28", "-g", "25", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(dst)], check=True)
 
 
-def furniture(world_dir: Path) -> dict:
-    """What stands between 0.4 and 2 m above the floor around the person, as an SVG path in metres."""
+def furniture(world_dir: Path, person) -> dict:
+    """What stands between 0.4 and 2 m above the floor, as SVG paths in metres: the furniture and walls, and what is
+    within 0.9 m of the person's axis, which is the space their movements take (and a seat they sit on)."""
     f = np.load(world_dir / "field.npz")
     res, (x0, y0, z0) = float(f["resolution"]), f["origin"]
     a, b = (int(round((z - z0) / res)) for z in (0.4, 2.0))
     solid = f["values"][:, :, a:b].min(2) < 0.08
-    d = []
-    for i, row in enumerate(solid):
-        edges = np.flatnonzero(np.diff(np.r_[0, row.astype(int), 0]))
-        for s, e in edges.reshape(-1, 2):
-            d.append(f"M{x0 + (i - .5) * res:.2f} {y0 + (s - .5) * res:.2f}h{res + .01:.2f}v{(e - s) * res:.2f}h-{res + .01:.2f}z")
     nx, ny = solid.shape
-    return {"path": "".join(d), "box": [round(float(v), 2) for v in (x0, y0, nx * res, ny * res)]}
+    x, y = np.meshgrid(x0 + res * np.arange(nx), y0 + res * np.arange(ny), indexing="ij")
+    body = np.hypot(x - person[0], y - person[1]) < 0.9
+
+    def path(mask):
+        d = []
+        for i, row in enumerate(mask):
+            for s, e in np.flatnonzero(np.diff(np.r_[0, row.astype(int), 0])).reshape(-1, 2):
+                d.append(f"M{x0 + (i - .5) * res:.2f} {y0 + (s - .5) * res:.2f}h{res + .01:.2f}v{(e - s) * res:.2f}h-{res + .01:.2f}z")
+        return "".join(d)
+
+    return {"path": path(solid & ~body), "body": path(solid & body), "box": [round(float(v), 2) for v in (x0, y0, nx * res, ny * res)]}
 
 
 def demo(folder: Path, out: Path) -> dict:
@@ -65,11 +71,11 @@ def demo(folder: Path, out: Path) -> dict:
         cells.setdefault(f"{v.dist},{v.side}", {"xy": [round(x, 2), round(y, 2)]})[v.level] = bool(free)
     return {"name": name, "instruction": r["instruction"], "activity": r["activity"], "scene": r["scene"],
             "outcome": r["outcome"], "message": r["message"], "reading": r["reading_seconds"], "planning": r["planning_seconds"],
-            "goals": [{"text": str(g), "words": s.get("words", "")} for g, s in zip(goals_from_dicts(r["goal"]["shots"]), r["goal"]["shots"])],
+            "goals": r["goal"]["shots"],
             "unsupported": r["goal"]["unsupported"], "steps": track["steps"],
             "path": [[t, round(x, 2), round(y, 2), round(z, 2)] for t, x, y, z in track["path"][::5]],
             "person": {"xy": [round(float(c), 2) for c in p.position], "yaw": round(float(p.yaw), 3)},
-            "map": furniture(Path(r["world"])), "cells": list(cells.values()),
+            "map": furniture(Path(r["world"]), p.position), "cells": list(cells.values()),
             "checks": [{"shot": c["shot"], "view": c["view_end"], "pass": c["pass"],
                         "list": [{"name": k, "pass": v["pass"]} for k, v in c["checks"].items()]} for c in r["checks"]],
             "flight": r["flight"], "photos": len(list(folder.glob("photo_*.png")))}

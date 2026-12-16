@@ -25,19 +25,20 @@ a{color:inherit}
 button{font:inherit;color:inherit;cursor:pointer}
 :focus-visible{outline:3px solid var(--hot);outline-offset:2px}
 header.band{padding-top:clamp(20px,2.6vw,36px);padding-bottom:0}
-.lead{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px 40px;align-items:end}
+.lead{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:12px 40px;align-items:end}
 .lead p{font-size:18px;margin:0}
 #ask{font-size:clamp(21px,2.5vw,32px);line-height:1.25;font-weight:500;letter-spacing:-.015em;margin:26px 0 16px;max-width:none;min-height:1.25em}
-.views{display:grid;grid-template-columns:minmax(0,1.62fr) minmax(0,1fr);gap:8px}
-.views>div{display:grid;gap:8px;grid-template-rows:auto minmax(0,1fr)}
+.views{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:8px}
+.views>div{display:flex;flex-direction:column;gap:8px}
 video,.views img{display:block;width:100%;aspect-ratio:16/9;background:#000;object-fit:cover}
-#map{background:var(--panel);width:100%;height:100%;min-height:150px;display:block}
+#map{background:var(--panel);width:100%;flex:1 1 0;height:0;display:block}
 .scale{display:grid;grid-template-columns:48px minmax(0,1fr);gap:12px;align-items:center;margin-top:14px}
 #play{width:48px;height:48px;border:0;border-radius:50%;background:var(--ink);color:var(--bg);display:grid;place-items:center}
 #play svg{width:20px;fill:currentColor}
 .ruler{position:relative;height:76px}
 #steps{position:absolute;inset:0 0 auto;height:44px;display:flex;border-top:2px solid var(--ink)}
 #steps span{border-left:1px solid var(--line);padding:7px 0 0 6px;font-size:14px;line-height:1.2;white-space:nowrap;overflow:hidden;color:var(--soft)}
+#steps em{font-style:normal}#steps .tight em{visibility:hidden}
 #steps span.now{color:var(--ink);font-weight:600}
 #rec{position:absolute;inset:48px 0 auto;height:8px}
 #rec i{position:absolute;height:8px;background:var(--ink)}
@@ -75,7 +76,7 @@ video,.views img{display:block;width:100%;aspect-ratio:16/9;background:#000;obje
 footer{font-size:14px;color:var(--soft);border-top:2px solid var(--ink)}
 footer p{max-width:90ch}
 @media(max-width:900px){.lead,.two,.craft{grid-template-columns:minmax(0,1fr)}.flow{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:26px}.limits{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:600px){.views{grid-template-columns:minmax(0,1fr)}#map{height:240px}.flow,.limits{grid-template-columns:minmax(0,1fr)}.flow>div{border-left:0;padding:14px 0 0}#steps span{font-size:0;padding:0}#steps span.now{font-size:0}}
+@media(max-width:600px){.views{grid-template-columns:minmax(0,1fr)}#map{flex:none;height:260px}.flow,.limits{grid-template-columns:minmax(0,1fr)}.flow>div{border-left:0;padding:14px 0 0}#steps span{font-size:0;padding:0}#steps span.now{font-size:0}}
 </style>
 </head>
 <body>
@@ -96,7 +97,7 @@ footer p{max-width:90ch}
     <button id="play" aria-label="Pause"></button>
     <div class="ruler"><div id="steps"></div><div id="rec"></div><div id="pin"></div><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Position in the flight"></div>
   </div>
-  <div class="key"><span id="now" style="color:var(--ink);font-weight:600"></span><span><i></i>recording</span><span><b></b>photo</span><span>On the map: three dots per camera position, for low, eye level and high. Hollow dots are blocked.</span></div>
+  <div class="key"><span id="now" style="color:var(--ink);font-weight:600"></span><span><i></i>recording</span><span><b></b>photo</span><span>Map: each camera position has three dots, for low, eye level and high. Hollow dots are blocked. The tint around the person is the reach of their movements.</span></div>
   <div id="pick" role="group" aria-label="Demo flights"></div>
 </div></header>
 
@@ -138,7 +139,7 @@ footer p{max-width:90ch}
 {
 const $=i=>document.getElementById(i),D=window.DEMOS;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
-const NAME={TAKEOFF:'Take off',NAVIGATETO:'Fly to the person',STARTRECORDING:'Start recording',STOPRECORDING:'Stop recording',TAKEPHOTO:'Photo',HOLD:'Hold still',ORBIT:'Orbit',DOLLYZOOM:'Dolly zoom',PUSHIN:'Push in',PULLOUT:'Pull out',ARCLEFT:'Arc left',ARCRIGHT:'Arc right',RISE:'Rise',LOWER:'Lower',LAND:'Land'};
+const NAME={TAKEOFF:'Take off',NAVIGATETO:'Fly in',STARTRECORDING:'Start recording',STOPRECORDING:'Stop recording',TAKEPHOTO:'Photo',HOLD:'Hold still',ORBIT:'Orbit',DOLLYZOOM:'Dolly zoom',PUSHIN:'Push in',PULLOUT:'Pull out',ARCLEFT:'Arc left',ARCRIGHT:'Arc right',RISE:'Rise',LOWER:'Lower',LAND:'Land'};
 const CHECK={end_pose:'in position',orbit_sweep:'full circle',visible:'visible',centred:'centred',shot_size:'right size',size_change:'size held',dolly:'zoom matches distance'};
 const icon=p=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${p?'M6 4h4v16H6zM14 4h4v16h-4z':'M7 3.5v17l14-8.5z'}"/></svg>`;
 const a=$('drone'),b=$('outside'),still=matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -148,7 +149,7 @@ function show(k,go){
   d=D[k];len=end();
   $('ask').textContent=`“${d.instruction}”`;
   for(const[v,h]of[[a,'drone'],[b,'outside']]){v.poster=h=='drone'?`media/${d.name}.jpg`:'';v.src=`media/${d.name}_${h}.mp4`}
-  $('steps').innerHTML=d.steps.filter(s=>s.end-s.start>.3).map(s=>`<span data-s="${s.start}" data-e="${s.end}" style="width:${(s.end-s.start)/len*100}%">${NAME[s.primitive]}</span>`).join('');
+  $('steps').innerHTML=d.steps.filter(s=>s.end-s.start>.3).map(s=>`<span data-s="${s.start}" data-e="${s.end}" title="${NAME[s.primitive]}" style="width:${(s.end-s.start)/len*100}%"><em>${NAME[s.primitive]}</em></span>`).join('');
   let on=null,h='';
   for(const s of d.steps){
     if(s.primitive=='STARTRECORDING')on=s.start;
@@ -156,24 +157,29 @@ function show(k,go){
     if(s.primitive=='TAKEPHOTO')h+=`<b style="left:${s.end/len*100}%"></b>`;
   }
   $('rec').innerHTML=h;
-  map();details();
+  map();details();fit();
   document.querySelectorAll('#pick button').forEach((e,i)=>e.setAttribute('aria-pressed',i==k));
   if(go)playing=true;
   state();
 }
+const fit=()=>{for(const e of $('steps').children){e.classList.remove('tight');e.classList.toggle('tight',e.scrollWidth>e.clientWidth)}};
+const fitter=new ResizeObserver(fit);fitter.observe($('steps'));document.fonts?.ready.then(fit);
+const SAY={close:'close-up',medium:'waist up',far:'full body',front:'from the front',left:'from the left',right:'from the right',back:'from behind',low:'low',eye:'eye level',high:'from above'};
+const say=v=>Object.values(v||{}).map(x=>[].concat(x).map(y=>SAY[y]).join(' or ')).join(', ');
+const shot=g=>{const n=NAME[g.shot=='photo'?'TAKEPHOTO':g.shot.toUpperCase()],a=say(g.start),b=say(g.view);return n+(a?`, starting ${a}`:'')+(b?(a?`, ending ${b}`:`, ${b}`):'')};
 function map(){
   const[x,y,w,h]=d.map.box,[px,py]=d.person.xy,R=4.1,fx=Math.cos(d.person.yaw),fy=Math.sin(d.person.yaw);
   const lo=d.path.map(p=>[p[1],p[2]]);
   const x0=Math.min(px-R,...lo.map(p=>p[0]-.5)),x1=Math.max(px+R,...lo.map(p=>p[0]+.5)),y0=Math.min(py-R,...lo.map(p=>p[1]-.5)),y1=Math.max(py+R,...lo.map(p=>p[1]+.5));
-  const cell=c=>[['low',-.17],['eye',0],['high',.17]].map(([l,o])=>`<circle cx="${c.xy[0]+o}" cy="${c.xy[1]}" r=".07" fill="${c[l]?'var(--ink)':'none'}" stroke="var(--ink)" stroke-width=".025"/>`).join('');
+  const cell=c=>[['low',-.21],['eye',0],['high',.21]].map(([l,o])=>`<circle cx="${c.xy[0]+o}" cy="${c.xy[1]}" r=".085" fill="${c[l]?'var(--ink)':'none'}" stroke="var(--ink)" stroke-width=".025"/>`).join('');
   $('map').setAttribute('viewBox',`${x0} ${-y1} ${x1-x0} ${y1-y0}`);
-  $('map').innerHTML=`<g transform="scale(1,-1)"><path d="${d.map.path}" fill="var(--solid)"/>${d.cells.map(cell).join('')}
+  $('map').innerHTML=`<g transform="scale(1,-1)"><path d="${d.map.path}" fill="var(--solid)"/><path d="${d.map.body}" fill="var(--hot)" opacity=".2"/>${d.cells.map(cell).join('')}
    <path d="M${px+fx*.5} ${py+fy*.5}L${px-fy*.2} ${py+fx*.2}L${px+fy*.2} ${py-fx*.2}z" fill="var(--soft)"/><circle cx="${px}" cy="${py}" r=".24" fill="var(--soft)"/>
    <polyline id="trail" fill="none" stroke="var(--hot)" stroke-width=".07" stroke-linejoin="round"/><circle id="mark" r=".2" fill="var(--hot)"/></g>`;
   trail=$('trail');mark=$('mark');
 }
 function details(){
-  $('goals').innerHTML='<ol>'+d.goals.map(g=>`<li>${esc(g.text)}${g.words?`<br><q>${esc(g.words)}</q>`:''}</li>`).join('')+'</ol>'+d.unsupported.map(u=>`Can't do: <q>${esc(u)}</q>`).join('');
+  $('goals').innerHTML='<ol>'+d.goals.map(g=>`<li>${esc(shot(g))}${g.words?`<br><q>${esc(g.words)}</q>`:''}</li>`).join('')+'</ol>'+d.unsupported.map(u=>`Can't do: <q>${esc(u)}</q>`).join('');
   $('plan').innerHTML=d.steps.map(s=>NAME[s.primitive]).join(' → ')+`<br><span class="soft">Found in ${Math.max(1,Math.round(d.planning*1000))} ms</span>`;
   const f=d.flight;
   $('flight').innerHTML=`${f.duration_s.toFixed(0)} s in the air, ${f.path_length_m.toFixed(0)} m flown<br>At most ${(f.max_tracking_error_m*100).toFixed(0)} cm off the planned path<br>Never closer than ${(f.min_body_distance_m*100).toFixed(0)} cm to the person's body`;
