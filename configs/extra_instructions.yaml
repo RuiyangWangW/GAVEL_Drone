@@ -1,41 +1,81 @@
-# Instructions beyond the suite, for the M5 check with the real LLM (planning and verification only, no
-# flight). Written before the run; every result is reported. The first eight are the phrasings tried at M5.
+# 38 more instructions in free wording, with their ground truth (docs/goal_format.md). Used during development: the
+# prompt was improved on them, so they do not show how well the method generalises (heldout_instructions.yaml does).
 instructions:
-  - Orbit me.
-  - Circle around me and take a picture.
-  - Push in on me.
-  - Take a photo of me while you film me orbiting.
-  - Snap a photo, then film me from behind.
-  - Do a dolly zoom on me, then take a full-body photo.
-  - Film me, then take a photo, then film me again while you rise.
-  - Lower down and take a low-angle photo of me.
-  - Take a photo of me from my right.
-  - Get a close-up of my face.
-  - Film me while you fly around me once.
-  - Take a picture from far away, then one up close.
-  - Record a video of me from behind, then take a photo from the front.
-  - Shoot a low-angle video rising up to above me.
-  - Start filming, circle me, then stop and take a portrait.
-  - Take a picture of me from above, then from below.
-  - Record a slow push-in from far away.
-  - Film a pull-out from a close-up to a wide shot.
-  - "Take three photos of me: front, left and right."
-  - Capture a short clip of me from my left.
-  - Record me while you arc left around me.
-  - Take a photo, then record an orbit, then take another photo.
-  - Film a dolly zoom from the front, then land.
-  - Get a full-body shot of me from the side.
-  - Record a video that lowers down to a low angle.
-  - Take a high-angle close-up photo.
-  - Film me from the front, then from behind.
-  - Hover in front of me and record a few seconds of video.
-  - Snap a picture from my left, then orbit me while filming.
-  - Record a rising shot from the front, then take a photo from above.
-  - Take a wide photo of me from behind.
-  - Video me arcing right from my front to my left.
-  - Take a photo from my right and a photo from my left.
-  - Record a push-in to a close-up from my left side.
-  - Film an orbit at eye level, then a dolly zoom.
-  - Take a close-up photo from the front and then a far one from behind.
-  - Record me from above.
-  - Capture me from the front in a full-body photo, then a close-up video push-in.
+  - text: Orbit me.
+    truth: [[{shot: orbit}]]
+  - text: Circle around me and take a picture.
+    truth: [[{shot: orbit}, {shot: photo}], [{shot: photo}]]
+  - text: Push in on me.
+    truth: [[{shot: pushin}]]
+  - text: Take a photo of me while you film me orbiting.
+    truth: [[{shot: orbit}]]
+    unsupported: true
+  - text: Snap a photo, then film me from behind.
+    truth: [[{shot: photo}, {shot: hold, view: {side: back}}]]
+  - text: Do a dolly zoom on me, then take a full-body photo.
+    truth: [[{shot: dollyzoom}, {shot: photo, view: {dist: far}}]]
+  - text: Film me, then take a photo, then film me again while you rise.
+    truth: [[{shot: hold}, {shot: photo}, {shot: rise}]]
+  - text: Lower down and take a low-angle photo of me.
+    truth: [[{shot: photo, view: {level: low}}]]
+  - text: Take a photo of me from my right.
+    truth: [[{shot: photo, view: {side: right}}]]
+  - text: Get a close-up of my face.
+    truth: [[{shot: photo, view: {dist: close}}]]
+  - text: Film me while you fly around me once.
+    truth: [[{shot: orbit}]]
+  - text: Take a picture from far away, then one up close.
+    truth: [[{shot: photo, view: {dist: far}}, {shot: photo, view: {dist: close}}]]
+  - text: Record a video of me from behind, then take a photo from the front.
+    truth: [[{shot: hold, view: {side: back}}, {shot: photo, view: {side: front}}]]
+  - text: Shoot a low-angle video rising up to above me.
+    truth: [[{shot: rise, start: {level: low}, view: {level: high}}]]
+  - text: Start filming, circle me, then stop and take a portrait.
+    truth: [[{shot: orbit}, {shot: photo}]]
+  - text: Take a picture of me from above, then from below.
+    truth: [[{shot: photo, view: {level: high}}, {shot: photo, view: {level: low}}]]
+  - text: Record a slow push-in from far away.
+    truth: [[{shot: pushin, start: {dist: far}}]]
+    unsupported: true
+  - text: Film a pull-out from a close-up to a wide shot.
+    truth: [[{shot: pullout, start: {dist: close}, view: {dist: far}}]]
+  - text: "Take three photos of me: front, left and right."
+    truth: [[{shot: photo, view: {side: front}}, {shot: photo, view: {side: left}}, {shot: photo, view: {side: right}}]]
+  - text: Capture a short clip of me from my left.
+    truth: [[{shot: hold, view: {side: left}}]]
+  - text: Record me while you arc left around me.
+    truth: [[{shot: arcleft}]]
+  - text: Take a photo, then record an orbit, then take another photo.
+    truth: [[{shot: photo}, {shot: orbit}, {shot: photo}]]
+  - text: Film a dolly zoom from the front, then land.
+    truth: [[{shot: dollyzoom, view: {side: front}}]]
+  - text: Get a full-body shot of me from the side.
+    truth: [[{shot: photo, view: {dist: far, side: [left, right]}}]]
+  - text: Record a video that lowers down to a low angle.
+    truth: [[{shot: lower, view: {level: low}}]]
+  - text: Take a high-angle close-up photo.
+    truth: [[{shot: photo, view: {dist: close, level: high}}]]
+  - text: Film me from the front, then from behind.
+    truth: [[{shot: hold, view: {side: front}}, {shot: hold, view: {side: back}}]]
+  - text: Hover in front of me and record a few seconds of video.
+    truth: [[{shot: hold, view: {side: front}}]]
+  - text: Snap a picture from my left, then orbit me while filming.
+    truth: [[{shot: photo, view: {side: left}}, {shot: orbit}]]
+  - text: Record a rising shot from the front, then take a photo from above.
+    truth: [[{shot: rise, view: {side: front}}, {shot: photo, view: {level: high}}]]
+  - text: Take a wide photo of me from behind.
+    truth: [[{shot: photo, view: {dist: far, side: back}}]]
+  - text: Video me arcing right from my front to my left.
+    truth: [[{shot: arcright, start: {side: front}, view: {side: left}}]]
+  - text: Take a photo from my right and a photo from my left.
+    truth: [[{shot: photo, view: {side: right}}, {shot: photo, view: {side: left}}]]
+  - text: Record a push-in to a close-up from my left side.
+    truth: [[{shot: pushin, view: {dist: close, side: left}}]]
+  - text: Film an orbit at eye level, then a dolly zoom.
+    truth: [[{shot: orbit, view: {level: eye}}, {shot: dollyzoom}]]
+  - text: Take a close-up photo from the front and then a far one from behind.
+    truth: [[{shot: photo, view: {dist: close, side: front}}, {shot: photo, view: {dist: far, side: back}}]]
+  - text: Record me from above.
+    truth: [[{shot: hold, view: {level: high}}]]
+  - text: Capture me from the front in a full-body photo, then a close-up video push-in.
+    truth: [[{shot: photo, view: {dist: far, side: front}}, {shot: pushin, view: {dist: close}}]]

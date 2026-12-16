@@ -110,6 +110,36 @@ def skin_vertices(mats: np.ndarray) -> np.ndarray:
     return (p * s["bone_weight"][..., None]).sum(1)
 
 
+@lru_cache(maxsize=None)
+def _frames(name: str) -> tuple:
+    if name == STAND:
+        return (skin_vertices(_skin()["reference"]).astype(np.float32),)
+    return tuple(skin_vertices(m).astype(np.float32) for m in load(name).skin)
+
+
+def body_points(p, frame: int) -> np.ndarray:
+    """World points of the surface of person p at a frame of the activity (the avatar's vertices)."""
+    return _to_world(_frames(p.activity)[frame], p)
+
+
+def reach(name: str) -> float:
+    """How far the body reaches from its vertical axis during the activity (m)."""
+    return max(float(np.linalg.norm(v[:, :2], axis=1).max()) for v in _frames(name))
+
+
+def motion_cloud(p, step: float) -> np.ndarray:
+    """World points covering every place the body of person p is in during the activity, about `step` apart."""
+    v = np.concatenate(_frames(p.activity))
+    _, first = np.unique(np.floor(v / step).astype(np.int32), axis=0, return_index=True)
+    return _to_world(v[first], p)
+
+
+def _to_world(v: np.ndarray, p) -> np.ndarray:
+    c, s = math.cos(p.yaw), math.sin(p.yaw)
+    rot = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+    return v @ rot.T + (p.position[0], p.position[1], p.floor_z + p.z_offset)
+
+
 def vertex_normals(v: np.ndarray) -> np.ndarray:
     f = _skin()["faces"]
     fn = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])     # area weighted

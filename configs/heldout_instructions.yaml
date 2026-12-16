@@ -1,0 +1,323 @@
+# HELD-OUT TEST SET. Written from docs/goal_format.md alone, without looking at the prompts, the code or any other
+# instruction file. Use it only to measure how often instructions are misread: never to tune prompts or rules, and
+# never copy its sentences into a prompt, an example or another test file.
+#
+# Conventions where goal_format.md leaves a choice:
+# - An entry with nothing stated about the view has `view: {}`.
+# - For a moving shot, an attribute that the movement does not change (e.g. the side of a pushin) is given in `view`
+#   only. `start` holds only the stated beginning of what the movement changes.
+
+instructions:
+
+  # ---- one shot ----
+  - text: "Headshot, eye level."
+    truth:
+      - - {shot: photo, view: {dist: close, level: eye}}
+
+  - text: "Could you do one of those vertigo effects on me, like in the Hitchcock film? From the front, please."
+    truth:
+      - - {shot: dollyzoom, view: {side: front}}
+
+  - text: "yo do a full lap around me while im dancing, stay low to the ground"
+    truth:
+      - - {shot: orbit, view: {level: low}}
+
+  - text: "I am sitting on the sofa now, please to make one picture from my left side."
+    truth:
+      - - {shot: photo, view: {side: left}}
+
+  - text: "Film my stretches from the side, and keep my whole body in the frame."
+    truth:
+      - - {shot: hold, view: {dist: far, side: [left, right]}}
+
+  - text: "Keep the camera on me and sink from above my head to about knee height."
+    truth:
+      - - {shot: lower, start: {level: high}, view: {level: low}}
+
+  - text: "Um, I guess, could you maybe come round from my right side to my back? As a video, I mean."
+    truth:
+      - - {shot: arcleft, start: {side: right}, view: {side: back}}
+
+  - text: "Go up from eye level until you're looking down at me, filming all the way."
+    truth:
+      - - {shot: rise, start: {level: eye}, view: {level: high}}
+
+  - text: "Sneak round behind me and record me typing at my desk."
+    truth:
+      - - {shot: hold, view: {side: back}}
+
+  - text: "Hi! I'm updating my LinkedIn and the old picture is, well, ten years old. Could I get a nice head and shoulders portrait from the front? Thank you so much."
+    truth:
+      - - {shot: photo, view: {dist: close, side: front}}
+
+  - text: "Dolly in on me from behind until my head and shoulders fill the frame."
+    truth:
+      - - {shot: pushin, view: {dist: close, side: back}}
+
+  - text: "Wide pic of me from way up high, any side but the back."
+    truth:
+      - - {shot: photo, view: {dist: far, side: [front, left, right], level: high}}
+
+  - text: "Record me from the front in slow motion while I flip my hair."
+    truth:
+      - - {shot: hold, view: {side: front}}
+    unsupported: true           # slow motion
+
+  - text: "Can I have a waist-up picture with a warm vintage filter on it?"
+    truth:
+      - - {shot: photo, view: {dist: medium}}
+    unsupported: true           # filter
+
+  - text: "Loop all the way around me on video, and when you're at my back grab a photo too, without stopping the recording."
+    truth:
+      - - {shot: orbit, view: {}}
+    unsupported: true           # photo while recording
+
+  - text: "Roll video and move in closer, I'm waving to grandma!"
+    truth:
+      - - {shot: pushin, view: {}}
+
+  - text: "Please make the video where you begin at my left hand side, pass in front of me and stop at my right hand side."
+    truth:
+      - - {shot: arcleft, start: {side: left}, view: {side: right}}
+
+  - text: "Profile shot, waist up."
+    truth:
+      - - {shot: photo, view: {dist: medium, side: [left, right]}}
+
+  - text: "Film me while you curve around from my front to my back."
+    truth:                      # half a circle, either way round
+      - - {shot: arcright, start: {side: front}, view: {side: back}}
+      - - {shot: arcleft, start: {side: front}, view: {side: back}}
+
+  - text: "Back up and get all of me in, I'm doing a handstand."
+    truth:                      # a movement to be filmed, or getting into position for a photo
+      - - {shot: pullout, view: {dist: far}}
+      - - {shot: photo, view: {dist: far}}
+
+  # ---- nothing the drone can do ----
+  - text: "Actually forget about me, film the dog, she's asleep on the rug and it's adorable."
+    truth:
+      - []
+    unsupported: true           # another subject
+
+  # ---- two shots ----
+  - text: "Full-length photo of me from the front, then the same from the back. I need to see how this dress sits."
+    truth:
+      - - {shot: photo, view: {dist: far, side: front}}
+        - {shot: photo, view: {dist: far, side: back}}
+
+  - text: "Before you film me dancing, get a close-up piture."
+    truth:
+      - - {shot: photo, view: {dist: close}}
+        - {shot: hold, view: {}}
+
+  - text: "Finish with a still of my face, nice and tight, but start by pulling away from me until it's a wide shot."
+    truth:
+      - - {shot: pullout, view: {dist: far}}
+        - {shot: photo, view: {dist: close}}
+
+  - text: "hey so im on the phone rn, just grab a candid pic from my right and then a vid from the same spot"
+    truth:
+      - - {shot: photo, view: {side: right}}
+        - {shot: hold, view: {side: right}}
+
+  - text: "Two pictures: one looking up at me, one looking down on me."
+    truth:
+      - - {shot: photo, view: {level: low}}
+        - {shot: photo, view: {level: high}}
+
+  - text: "Dolly zoom on just my face. Then another dolly zoom, head to toe."
+    truth:
+      - - {shot: dollyzoom, view: {dist: close}}
+        - {shot: dollyzoom, view: {dist: far}}
+
+  - text: "Would you kindly float up from down by the floor to eye level, recording as you go, and after that take my portrait at that same height?"
+    truth:
+      - - {shot: rise, start: {level: low}, view: {level: eye}}
+        - {shot: photo, view: {level: eye}}
+
+  - text: "I'd like my picture taken from both sides."
+    truth:                      # either side first
+      - - {shot: photo, view: {side: left}}
+        - {shot: photo, view: {side: right}}
+      - - {shot: photo, view: {side: right}}
+        - {shot: photo, view: {side: left}}
+
+  - text: "Swing from my left to behind me, then give me a separate clip from back there, medium shot."
+    truth:
+      - - {shot: arcright, start: {side: left}, view: {side: back}}
+        - {shot: hold, view: {dist: medium, side: back}}
+
+  - text: "Track in on me from wide to medium while I play the guitar, then do the reverse move."
+    truth:
+      - - {shot: pushin, start: {dist: far}, view: {dist: medium}}
+        - {shot: pullout, start: {dist: medium}, view: {dist: far}}
+
+  - text: "One low angle video from the front and one high angle photo from my left."
+    truth:
+      - - {shot: hold, view: {side: front, level: low}}
+        - {shot: photo, view: {side: left, level: high}}
+
+  - text: "First I want picture from far, my all body. After, video with full circle around me."
+    truth:
+      - - {shot: photo, view: {dist: far}}
+        - {shot: orbit, view: {}}
+
+  - text: "Film an arc to the right until you're behind me, then take a pic of my new haircut from there, nice and close."
+    truth:
+      - - {shot: arcright, view: {side: back}}
+        - {shot: photo, view: {dist: close, side: back}}
+
+  - text: "Count to three out loud, then take a head to toe photo, and after that film me doing a twirl."
+    truth:
+      - - {shot: photo, view: {dist: far}}
+        - {shot: hold, view: {}}
+    unsupported: true           # talking
+
+  - text: "Take a photo of me from the front and a vidoe from behind, and then come with me when I walk to the balcony and keep filming."
+    truth:
+      - - {shot: photo, view: {side: front}}
+        - {shot: hold, view: {side: back}}
+    unsupported: true           # following
+
+  - text: "Record while you go up on either side of me, from near the floor to above my head. Then a photo of my face."
+    truth:
+      - - {shot: rise, start: {level: low}, view: {side: [left, right], level: high}}
+        - {shot: photo, view: {dist: close}}
+
+  - text: "Snap me sitting on the chair from the front, and then film me while you move round from there to my left side."
+    truth:
+      - - {shot: photo, view: {side: front}}
+        - {shot: arcright, start: {side: front}, view: {side: left}}
+
+  - text: "After you've gone all the way round me with the camera rolling, push in to a close-up."
+    truth:
+      - - {shot: orbit, view: {}}
+        - {shot: pushin, view: {dist: close}}
+
+  - text: "Snap snap! Two photos of me flexing, from the waist up."
+    truth:
+      - - {shot: photo, view: {dist: medium}}
+        - {shot: photo, view: {dist: medium}}
+
+  - text: "Come down while filming, all the way to floor level, then take a pic from down there."
+    truth:
+      - - {shot: lower, view: {level: low}}
+        - {shot: photo, view: {level: low}}
+
+  - text: "I'd love a wide, eye-level video of my yoga from the side and, if it's no trouble, a photo from overhead."
+    truth:
+      - - {shot: hold, view: {dist: far, side: [left, right], level: eye}}
+        - {shot: photo, view: {level: high}}
+
+  - text: "Do the vertigo thing from my right side. Oh, and before that, a plain clip of me from the same side."
+    truth:
+      - - {shot: hold, view: {side: right}}
+        - {shot: dollyzoom, view: {side: right}}
+
+  - text: "Film me as you back away, then as you come in again."
+    truth:
+      - - {shot: pullout, view: {}}
+        - {shot: pushin, view: {}}
+
+  - text: "Take a photo of me from above and film me from my right, then stay where you are and just zoom in on my hands."
+    truth:
+      - - {shot: photo, view: {level: high}}
+        - {shot: hold, view: {side: right}}
+    unsupported: true           # zoom without moving
+
+  # ---- three shots or more ----
+  - text: "Photo from my right, then film an arc from there to my front, then another photo from the front."
+    truth:
+      - - {shot: photo, view: {side: right}}
+        - {shot: arcright, start: {side: right}, view: {side: front}}
+        - {shot: photo, view: {side: front}}
+
+  - text: "Start by circling me, then get a picture from up high, and end with a video moving in on my face."
+    truth:
+      - - {shot: orbit, view: {}}
+        - {shot: photo, view: {level: high}}
+        - {shot: pushin, view: {dist: close}}
+
+  - text: "Four pics while I pose, all full body: front, left, back, right."
+    truth:
+      - - {shot: photo, view: {dist: far, side: front}}
+        - {shot: photo, view: {dist: far, side: left}}
+        - {shot: photo, view: {dist: far, side: back}}
+        - {shot: photo, view: {dist: far, side: right}}
+
+  - text: "ok big plan for my reel!! first move in on me from wide to waist up, then rise to a high angle, then hit me with a dolly zoom at the end"
+    truth:
+      - - {shot: pushin, start: {dist: far}, view: {dist: medium}}
+        - {shot: rise, view: {level: high}}
+        - {shot: dollyzoom, view: {}}
+
+  - text: "Photo, video, photo. All from my left."
+    truth:
+      - - {shot: photo, view: {side: left}}
+        - {shot: hold, view: {side: left}}
+        - {shot: photo, view: {side: left}}
+
+  - text: "Film your descent from a high angle to eye level, take a medium photo of me there, and then film again as you swing to your left around me."
+    truth:
+      - - {shot: lower, start: {level: high}, view: {level: eye}}
+        - {shot: photo, view: {dist: medium, level: eye}}
+        - {shot: arcleft, view: {}}
+
+  - text: "Before you orbit me, take a picture of my face, and once the orbit is done, one from behind."
+    truth:
+      - - {shot: photo, view: {dist: close}}
+        - {shot: orbit, view: {}}
+        - {shot: photo, view: {side: back}}
+
+  - text: "So my cousin is getting married and I'm practising our dance. Can you film me full body from the front, then the same from behind, and then do one whole circle around me? That would be brillant, thanks!"
+    truth:
+      - - {shot: hold, view: {dist: far, side: front}}
+        - {shot: hold, view: {dist: far, side: back}}
+        - {shot: orbit, view: {}}
+
+  - text: "Close-up photo from my left, close-up photo from my right, then a video backing off from close to full body."
+    truth:
+      - - {shot: photo, view: {dist: close, side: left}}
+        - {shot: photo, view: {dist: close, side: right}}
+        - {shot: pullout, start: {dist: close}, view: {dist: far}}
+
+  - text: "go low and film me, go high and film me, then gimme a pic at eye lvl"
+    truth:
+      - - {shot: hold, view: {level: low}}
+        - {shot: hold, view: {level: high}}
+        - {shot: photo, view: {level: eye}}
+
+  - text: "Come closer, back off, come closer again, and keep the camera running, I'm juggling."
+    truth:
+      - - {shot: pushin, view: {}}
+        - {shot: pullout, view: {}}
+        - {shot: pushin, view: {}}
+
+  - text: "The last thing should be a photo from above. Before that, sweep from my back round to my left side on film, and very first, a still from behind."
+    truth:
+      - - {shot: photo, view: {side: back}}
+        - {shot: arcleft, start: {side: back}, view: {side: left}}
+        - {shot: photo, view: {level: high}}
+
+  - text: "Go up, then down, then all the way round me, filming each one. Waist up the whole time, plese."
+    truth:
+      - - {shot: rise, view: {dist: medium}}
+        - {shot: lower, view: {dist: medium}}
+        - {shot: orbit, view: {dist: medium}}
+
+  - text: "Let's do the whole set. A medium photo from the front, a medium photo from behind, the vertigo effect, a 360 around me, and last a clip of me blowing a kiss, close up."
+    truth:
+      - - {shot: photo, view: {dist: medium, side: front}}
+        - {shot: photo, view: {dist: medium, side: back}}
+        - {shot: dollyzoom, view: {}}
+        - {shot: orbit, view: {}}
+        - {shot: hold, view: {dist: close}}
+
+  - text: "Use your flash and take three headshots: one from the front, one from the left, one from the right."
+    truth:
+      - - {shot: photo, view: {dist: close, side: front}}
+        - {shot: photo, view: {dist: close, side: left}}
+        - {shot: photo, view: {dist: close, side: right}}
+    unsupported: true           # light

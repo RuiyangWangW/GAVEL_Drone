@@ -37,6 +37,7 @@ scene:
   open_clearance_height: 1.5            # m, height at which placement clearance is measured
   orbit_check_step_deg: 10.0            # open placement: the medium eye-level circle is tested at this spacing (not in the guide)
   near_wall_distance: [0.8, 1.2]        # m, distance to the nearest wall/object for near_wall
+  body_cloud_step: 0.02                 # m, spacing of the points that stand for the moving body in the clearance (not in the guide)
   floor_tolerance: 0.05                 # m, the person stands where the floor below is this close to the scene's floor height, the pad where it is this close to the person's floor (not in the guide)
   start_pad_min_distance: 3.0           # m from the person
   third_person_height: 2.3              # m above the floor
@@ -70,14 +71,9 @@ scene:
   seat_min_width: 0.40                  # m across the seat
   seat_open_height: 0.75                # m above the seat, where the open space in front is measured
 
-planner:
-  max_llm_calls: 5
-  max_model_fixes: 20
+llm:                          # reads the instruction; the plan comes from the graph search (the user's choice)
   temperature: 0.0
   max_tokens: 2048            # reply length limit (not in the guide)
-  goal_schema_retries: 1
-  search_fallback: true       # when the LLM finds no valid plan in its calls but the graph search does, fly the search's
-                              # plan, recorded as planned_by: search (not in the guide: the user's choice)
 
 trajectories:
   radial_speed: 0.4           # PUSHIN, PULLOUT, DOLLYZOOM, m/s
@@ -120,6 +116,8 @@ executor:
 monitor:
   max_tracking_error: 0.5     # m
   min_person_distance: 0.8    # m from the person's vertical axis
+  min_body_distance: 0.35     # m from the nearest point of the moving body: the views keep min_clearance (0.45) from the
+                              # whole motion, less 0.1 m for tracking (not in the guide)
 
 checks:
   # Calibrated in kinematic mode (M3: the 12 suite plans, ProcTHOR-Train-72 open seed 0, 160x90 check frames).
@@ -141,6 +139,8 @@ checks:
   dolly_size_change_max: 0.15 # of the projected whole body clipped to the frame (hidden legs count as seen, the user's
                               # choice for shot size; the guide measures the visible box)
   dolly_radius_change_min: 0.8
+  dolly_lens_change_max: 0.15 # change of distance x tan(fov / 2), which a dolly zoom keeps constant; moving without the
+                              # zoom changes it by 50-100% (not in the guide)
   edge_margin_px: 1           # a box touching this many pixels from the border is "cut" (not in the guide)
 
 # MPPI tracking in dynamic mode (not in the guide: the user asked for MPPI to track the offline reference

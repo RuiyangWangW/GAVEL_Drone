@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 
-from .world import DISTS, LEVELS, SIDES, State, View, World
+from .world import SIDES, Capture, State, View, World
 
 FLIGHT = ("TAKEOFF", "LAND", "NAVIGATETO", "STARTRECORDING", "STOPRECORDING")
 CAPTURE = ("TAKEPHOTO", "HOLD", "ORBIT", "DOLLYZOOM")
@@ -17,28 +17,6 @@ SHOT_OF = {"TAKEPHOTO": "photo", **{p: p.lower() for p in CAPTURE[1:] + MOVES}}
 SHOTS = tuple(SHOT_OF.values())     # photo, hold, orbit, dollyzoom, pushin, pullout, arcleft, arcright, rise, lower
 MOVE_SHOTS = tuple(p.lower() for p in MOVES)
 PRIMITIVE_OF_SHOT = {v: k for k, v in SHOT_OF.items()}
-
-# One line of plain words per primitive, used in the planner prompt.
-DESCRIPTIONS = {
-    "TAKEOFF": "TAKEOFF: needs the drone landed. Effect: airborne.",
-    "LAND": "LAND: needs airborne. Effect: landed on the pad; the drone no longer faces anyone.",
-    "NAVIGATETO(p)": "NAVIGATETO(p): needs airborne and a home view for p (home(p) exists). Effect: the drone faces p at p's home view.",
-    "STARTRECORDING": "STARTRECORDING: needs not recording. Effect: recording.",
-    "STOPRECORDING": "STOPRECORDING: needs recording. Effect: not recording.",
-    "TAKEPHOTO(p)": "TAKEPHOTO(p): needs airborne, facing p, NOT recording. Effect: captured(p, photo, current view).",
-    "HOLD(p)": "HOLD(p): needs airborne, facing p, recording. Effect: captured(p, hold, current view) (a short static video).",
-    "ORBIT(p)": "ORBIT(p): needs airborne, facing p, recording, and all four quarter arcs around p clear at the current dist and level. Effect: captured(p, orbit, current view); the drone ends where it started.",
-    "DOLLYZOOM(p)": "DOLLYZOOM(p): needs airborne, facing p, recording, dist not far, the path to dist+1 clear. Effect: dist becomes dist+1; captured(p, dollyzoom, new view).",
-    "PUSHIN(p)": "PUSHIN(p): needs airborne, facing p, dist not close, the path to dist-1 clear. Effect: dist becomes dist-1.",
-    "PULLOUT(p)": "PULLOUT(p): needs airborne, facing p, dist not far, the path to dist+1 clear. Effect: dist becomes dist+1.",
-    "ARCLEFT(p)": "ARCLEFT(p): needs airborne, facing p, the arc to side-1 clear. Effect: side becomes side-1 (front -> right -> back -> left -> front).",
-    "ARCRIGHT(p)": "ARCRIGHT(p): needs airborne, facing p, the arc to side+1 clear. Effect: side becomes side+1 (front -> left -> back -> right -> front).",
-    "RISE(p)": "RISE(p): needs airborne, facing p, level not high, the path to level+1 clear. Effect: level becomes level+1.",
-    "LOWER(p)": "LOWER(p): needs airborne, facing p, level not low, the path to level-1 clear. Effect: level becomes level-1.",
-}
-MOVES_NOTE = ("PUSHIN, PULLOUT, ARCLEFT, ARCRIGHT, RISE and LOWER work in either mode. While recording they also "
-              "add captured(p, <move>, new view), with <move> the lower-case name; unrecorded they only reposition.")
-
 
 @dataclass
 class Violation:
@@ -133,24 +111,26 @@ def apply(state: State, step: dict, world: World) -> State:
     """Effects of `step`; the caller has checked its preconditions."""
     name = step["primitive"]
     person = step.get("arg")
+    moved = replace(state, motion=None)       # any step other than the same recorded movement ends it
     if name == "TAKEOFF":
-        return replace(state, airborne=True)
+        return replace(moved, airborne=True)
     if name == "LAND":
-        return replace(state, airborne=False, facing=None)
+        return replace(moved, airborne=False, facing=None)
     if name == "STARTRECORDING":
-        return replace(state, recording=True)
+        return replace(moved, recording=True)
     if name == "STOPRECORDING":
-        return replace(state, recording=False)
+        return replace(moved, recording=False)
     if name == "NAVIGATETO":
-        return replace(state, facing=(person, world.home(person)))
+        return replace(moved, facing=(person, world.home(person)))
     view = state.facing[1]
     if name in ("TAKEPHOTO", "HOLD", "ORBIT"):
-        return replace(state, captured=state.captured | {(person, SHOT_OF[name], view)})
+        return replace(moved, captured=state.captured + (Capture(person, SHOT_OF[name], view, view),))
     new = _move_target(name, view)
-    captured = state.captured
-    if name == "DOLLYZOOM" or state.recording:
-        captured = captured | {(person, SHOT_OF[name], new)}
-    return replace(state, facing=(person, new), captured=captured)
+    moved = replace(moved, facing=(person, new))
+    if not state.recording:
+        return moved
+    shot = Capture(person, SHOT_OF[name], view, new, joined=state.motion == name)
+    return replace(moved, captured=state.captured + (shot,), motion=name if name in MOVES else None)
 
 
 def end_view(state: State, step: dict, world: World) -> View | None:

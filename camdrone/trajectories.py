@@ -103,15 +103,16 @@ class Builder:
         return np.repeat(np.asarray(pos, float)[None], len(s), axis=0), yaw0 + delta * s
 
     # --- moves around a person ----------------------------------------------------------------------
-    def move(self, step_name: str, pid: str, a: View, b: View):
+    def move(self, step_name: str, pid: str, a: View, b: View, times: int = 1):
+        """The reference of a movement from view a to view b; `times` quarter turns for an arc."""
         r0, az0, h0 = self.cylindrical(pid, a)
         r1, az1, h1 = self.cylindrical(pid, b)
         if step_name == "ORBIT":
             az1 = az0 + 2 * math.pi                       # towards the camera's right: azimuth increases
             duration = r0 * 2 * math.pi / self.tr["arc_speed"]
         elif step_name in ("ARCLEFT", "ARCRIGHT"):
-            az1 = az0 + (math.pi / 2 if step_name == "ARCRIGHT" else -math.pi / 2)
-            duration = r0 * (math.pi / 2) / self.tr["arc_speed"]
+            az1 = az0 + times * (math.pi / 2 if step_name == "ARCRIGHT" else -math.pi / 2)
+            duration = r0 * times * (math.pi / 2) / self.tr["arc_speed"]
         elif step_name in ("PUSHIN", "PULLOUT", "DOLLYZOOM"):
             duration = max(abs(r1 - r0) / self.tr["radial_speed"], self.tr["radial_min_duration"])
         elif step_name in ("RISE", "LOWER"):
@@ -324,10 +325,18 @@ class Builder:
         yaw = float(self.face_yaw(first, pos[None])[0])
         aim = self.aim(first, "medium")
         vfov = self.vfov0
-        for i, step in enumerate(steps):
+        i = -1
+        while i + 1 < len(steps):
+            i += 1
+            step = steps[i]
             name, pid = step["primitive"], step.get("arg")
             before = state
             state = P.apply(state, step, self.world)
+            times = 1
+            while name in P.MOVES and i + 1 < len(steps) and steps[i + 1] == step:     # one longer movement
+                i += 1
+                times += 1
+                state = P.apply(state, step, self.world)
             view0, view1 = before.view(), state.view()
             seg = None
             if name in ("STARTRECORDING", "STOPRECORDING"):
@@ -356,7 +365,7 @@ class Builder:
                 p, y, a, vf = self.hover(pos, yaw, aim, self.tr["hold_duration"])
                 seg = Segment(i, name, pid, p, y, a, vf, state.recording, view0, view1, shot="hold")
             else:   # ORBIT, DOLLYZOOM and the six moves
-                p, y, a, vf, info = self.move(name, pid, view0, view1)
+                p, y, a, vf, info = self.move(name, pid, view0, view1, times)
                 recorded = name in ("ORBIT", "DOLLYZOOM") or before.recording
                 seg = Segment(i, name, pid, p, y, a, vf, state.recording, view0, view1,
                               shot=name.lower() if recorded else None, info=info)

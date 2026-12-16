@@ -1,0 +1,26 @@
+# The 12 instructions of the guide's suite, with their ground truth (docs/goal_format.md). Used during development.
+instructions:
+  - text: Take a picture of me.
+    truth: [[{shot: photo}]]
+  - text: Take a close-up photo of me from my left.
+    truth: [[{shot: photo, view: {dist: close, side: left}}]]
+  - text: Take a full-body picture of me from behind.
+    truth: [[{shot: photo, view: {dist: far, side: back}}]]
+  - text: Get a portrait of me from above.
+    truth: [[{shot: photo, view: {level: high}}]]
+  - text: Record a short video of me.
+    truth: [[{shot: hold}]]
+  - text: Record a video orbiting me.
+    truth: [[{shot: orbit}]]
+  - text: Film a dolly zoom on me.
+    truth: [[{shot: dollyzoom}]]
+  - text: Record a video that pushes in to a close-up.
+    truth: [[{shot: pushin, view: {dist: close}}]]
+  - text: Record a video that rises above me.
+    truth: [[{shot: rise, view: {level: high}}]]
+  - text: Record a video orbiting me, then take a full-body photo.
+    truth: [[{shot: orbit}, {shot: photo, view: {dist: far}}]]
+  - text: Take a photo of me from the front, then record a video arcing right.
+    truth: [[{shot: photo, view: {side: front}}, {shot: arcright}]]
+  - text: Capture me from behind.
+    truth: [[{shot: photo, view: {side: back}}]]

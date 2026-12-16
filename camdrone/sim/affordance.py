@@ -1,7 +1,8 @@
 """Clearance and line of sight, the only geometry the project needs, both computed with the renderer.
 
 One renderer serves every query: a batch of 32x32 instance-segmentation cameras with probes.
-- clearance(points): K probe rays over the full sphere from each point; the minimum hit distance.
+- clearance(points): K probe rays over the full sphere from each point; the minimum hit distance. A person with an
+  activity also takes up every place the body reaches during the motion.
 - visible(points, targets): the centre pixel of a camera at the point looking at the target is the person.
 """
 from __future__ import annotations
@@ -38,6 +39,7 @@ class Geometry:
         self.image = image
         self.fov = visibility_fov_deg
         self.person_range = person_range
+        self.body = None
         self.renderer = hyperlux.HyperLux(width=image, height=image, batch_size=batch, num_probes=num_probes,
                                           fidelity="low", anti_aliasing_grid=1,
                                           cameras=(CameraSpec("geometry", (Segmentation(), Probes())),))
@@ -78,10 +80,31 @@ class Geometry:
 
     # ------------------------------------------------------------------------------------------------
     def clearance(self, points) -> np.ndarray:
-        """Distance from each point to the nearest surface (minimum over the probe rays)."""
+        """Distance from each point to the nearest surface (minimum over the probe rays), and to every place the
+        moving body reaches (see add_body)."""
         points = np.asarray(points, np.float64).reshape(-1, 3)
         d, _ = self._probe(points, points + (1.0, 0.0, 0.0))
-        return d.min(axis=1)
+        d = d.min(axis=1)
+        return d if self.body is None else np.minimum(d, self._body_distance(points))
+
+    def add_body(self, cloud: np.ndarray):
+        """Count the places the moving body reaches (cloud, world points) as occupied in clearance(): the scene
+        itself only holds the activity's first frame."""
+        self.body_centre = cloud.mean(0)
+        self.body = (cloud - self.body_centre).astype(np.float32)
+        self.body_reach = float(np.linalg.norm(self.body[:, :2], axis=1).max())
+
+    def _body_distance(self, points: np.ndarray) -> np.ndarray:
+        """Distance to the moving body for points within 1 m of its reach; inf for the others."""
+        out = np.full(len(points), np.inf)
+        local = (points - self.body_centre).astype(np.float32)
+        near = np.nonzero(np.linalg.norm(local[:, :2], axis=1) < self.body_reach + 1.0)[0]
+        sq = (self.body ** 2).sum(1)
+        for k in range(0, len(near), 256):
+            i = near[k:k + 256]
+            q = local[i]
+            out[i] = np.sqrt(np.maximum(0.0, ((q ** 2).sum(1)[:, None] + sq[None] - 2 * q @ self.body.T).min(1)))
+        return out
 
     def horizontal(self, points) -> tuple[np.ndarray, np.ndarray]:
         """Distances along the near-horizontal probe rays: (distances (N, R), world yaw of each ray (R,))."""

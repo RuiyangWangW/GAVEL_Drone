@@ -101,8 +101,9 @@ def _open_yaw(dists: np.ndarray, yaws: np.ndarray, window_deg: float) -> float:
     return best_yaw
 
 
-def choose_placement(geo: Geometry, scene, placement: str, seed: int, cfg: dict) -> dict:
-    """Sample free positions, score them by horizontal clearance at 1.5 m, pick the placement."""
+def choose_placement(geo: Geometry, scene, placement: str, seed: int, cfg: dict, reach: float = 0.0) -> dict:
+    """Sample free positions, score them by horizontal clearance at 1.5 m, pick the placement. `reach`: how far the
+    activity reaches from the body's axis; a random spot has that much room."""
     import hyperlux
     sc = cfg["scene"]
     CACHE.mkdir(parents=True, exist_ok=True)
@@ -151,9 +152,17 @@ def choose_placement(geo: Geometry, scene, placement: str, seed: int, cfg: dict)
         # the wall is on one side only: prefer the candidate most open elsewhere (median ray distance)
         openness = np.median(np.minimum(ring[ok], 10.0), axis=1)
         k = int(ok[np.argmax(openness)])
+    elif placement == "random":      # any spot on the floor, facing anywhere: the seed decides, nothing is preferred
+        rng = np.random.default_rng(seed)
+        fits = np.nonzero(hclear >= reach)[0]
+        if len(fits) == 0:
+            raise RuntimeError(f"no spot with {reach:.2f} m of room for the activity")
+        k = int(rng.choice(fits))
+        yaw = float(rng.uniform(-math.pi, math.pi))
     else:
         raise ValueError(placement)
-    yaw = _open_yaw(ring[k], ring_yaw, sc["facing_window_deg"])
+    if placement != "random":
+        yaw = _open_yaw(ring[k], ring_yaw, sc["facing_window_deg"])
     return {"xy": xy[k].tolist(), "floor_z": float(floor_z[k]), "yaw": yaw, "horizontal_clearance": float(hclear[k]),
             "candidates": int(len(xy)), "candidate_clearance_max": float(hclear.max())}
 
@@ -485,7 +494,7 @@ def plot_world(world: World, grid: Grid, path: Path):
     ax.plot(*p.position, "b*", ms=14)
     ax.arrow(p.position[0], p.position[1], 0.6 * math.cos(p.yaw), 0.6 * math.sin(p.yaw), color="b", width=0.03)
     ax.plot(world.start_pad[0], world.start_pad[1], "ks", ms=9)
-    tp = world.extra.get("third_person", {}).get("position")
+    tp = (world.extra.get("third_person") or {}).get("position")
     if tp:
         ax.plot(tp[0], tp[1], "m^", ms=10)
     r = 3.8
@@ -513,7 +522,8 @@ def setup_world(scene_name: str, placement: str, seed: int, cfg: dict, out_dir: 
     seated = act is not None and act.seated
     if (placement == "seat") != seated:
         raise ValueError(f"placement {placement!r} with activity {activity!r}: seated activities, and only they, take the seat placement")
-    place = choose_seat(geo, house, seed, cfg, act) if seated else choose_placement(geo, house, placement, seed, cfg)
+    place = (choose_seat(geo, house, seed, cfg, act) if seated
+             else choose_placement(geo, house, placement, seed, cfg, 0.0 if act is None else person_mod.reach(activity)))
     up, _ = geo.vertical([[*place["xy"], place["floor_z"] + 1.5]], +1)
     ceiling = place["floor_z"] + 1.5 + float(up[0])
     del geo, house
@@ -530,6 +540,8 @@ def setup_world(scene_name: str, placement: str, seed: int, cfg: dict, out_dir: 
     house = load_house(scene_name, "low")
     person.instance_range = add_person(house, world, "person_1", "low")
     geo = Geometry(house, person.instance_range, **geo_kwargs)
+    if act is not None:
+        geo.add_body(person_mod.motion_cloud(person, cfg["scene"]["body_cloud_step"]))
     grid = build_grid(geo, person.floor_z, cfg)
     # connectivity on the grid the drone flies: grid paths keep out of the disc around the person
     grid.keep_out(person.position, person_keep_out(cfg))
@@ -546,7 +558,10 @@ def setup_world(scene_name: str, placement: str, seed: int, cfg: dict, out_dir: 
     detail = affordances(world, "person_1", geo, grid, component, cfg)
     world.extra = {"placement": place, "ceiling_z": ceiling, "cells": detail, "grid_file": "grid.npz",
                    "person_model": person_assembly("low", activity)[1]}
-    world.extra["third_person"] = choose_third_person(geo, grid, world, "person_1", cfg)
+    try:
+        world.extra["third_person"] = choose_third_person(geo, grid, world, "person_1", cfg)
+    except RuntimeError as e:        # only the third-person video needs this camera, the drone does not
+        world.extra["third_person"], world.extra["third_person_missing"] = None, str(e)
     grid.save(out_dir / "grid.npz")
     del geo, house      # free the GPU before the high-fidelity renderer of the views still
     world.extra["views_check"] = _views_still(world, "person_1", scene_name, out_dir / "views.png", cfg)
@@ -565,20 +580,22 @@ def ensure_world(scene_name: str, placement: str, seed: int, cfg: dict,
                  activity: str = person_mod.STAND) -> tuple[World, Path]:
     """The cached world.json for (scene, placement, seed, activity), computing it when missing. The high level
     is decided on the open placement of the standing person: if no high cell is free there, high = ceiling -
-    margin (not below the floor value) for every placement and activity of that scene and seed."""
+    margin (not below the floor value) for every placement and activity of that scene and seed. A random spot
+    decides for itself."""
     d = world_dir(scene_name, placement, seed, activity)
     if (d / "world.json").exists():
         return World.load(d / "world.json"), d
     high = None
-    if placement != "open" or activity != person_mod.STAND:
+    own = placement == "random" or (placement == "open" and activity == person_mod.STAND)
+    if not own:
         open_world, _ = ensure_world(scene_name, "open", seed, cfg)
         high = open_world.lattice["level_height"]["high"]
     world = setup_world(scene_name, placement, seed, cfg, d, high, activity)
-    if placement == "open" and activity == person_mod.STAND and not any(world.is_free("person_1", v) for v in ALL_VIEWS if v.level == "high"):
+    if own and not any(world.is_free("person_1", v) for v in ALL_VIEWS if v.level == "high"):
         lat = cfg["lattice"]
         new_high = max(lat["high_min_height"], world.extra["ceiling_z"] - world.persons["person_1"].floor_z - lat["high_ceiling_margin"])
         if new_high < world.lattice["level_height"]["high"]:
-            world = setup_world(scene_name, placement, seed, cfg, d, round(new_high, 3))
+            world = setup_world(scene_name, placement, seed, cfg, d, round(new_high, 3), activity)
             world.extra["high_lowered"] = {"from": cfg["lattice"]["level_height"]["high"], "to": round(new_high, 3)}
             world.save(d / "world.json")
     return world, d
@@ -587,7 +604,7 @@ def ensure_world(scene_name: str, placement: str, seed: int, cfg: dict,
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scene", default="ProcTHOR-Train-72")
-    ap.add_argument("--placement", default="open", choices=["open", "near_wall", "seat"])
+    ap.add_argument("--placement", default="open", choices=["open", "near_wall", "random", "seat"])
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--activity", default=person_mod.STAND, choices=[person_mod.STAND, *person_mod.names()])
     ap.add_argument("--config", default=str(REPO / "configs" / "default.yaml"))

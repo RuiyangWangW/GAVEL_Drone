@@ -64,6 +64,7 @@ def ensure_field(world, world_dir: Path, cfg: dict) -> ClearanceField:
     if path.exists():
         return ClearanceField.load(path)
     from ..world import ALL_VIEWS
+    from . import person as person_mod
     from .affordance import Geometry
     from .scene import add_person, load_house
     m, af = cfg["mppi"], cfg["affordance"]
@@ -80,6 +81,9 @@ def ensure_field(world, world_dir: Path, cfg: dict) -> ClearanceField:
     rng = add_person(house, world, "person_1", "low")
     geo = Geometry(house, rng, batch=af["probe_batch"], num_probes=af["num_probes"], image=af["visibility_image"],
                    visibility_fov_deg=af["visibility_fov_deg"], ring_half_angle_deg=af["ring_half_angle_deg"])
+    person = world.persons["person_1"]
+    if person.activity != person_mod.STAND:
+        geo.add_body(person_mod.motion_cloud(person, cfg["scene"]["body_cloud_step"]))
     values = geo.clearance(np.column_stack([gx.ravel(), gy.ravel(), gz.ravel()])).reshape(gx.shape)
     field = ClearanceField(lo, res, values)
     field.save(path)

@@ -14,6 +14,9 @@ SIDES = ("front", "left", "back", "right")      # cyclic; ARCRIGHT is one step f
 LEVELS = ("low", "eye", "high")
 ATTRIBUTES = ("dist", "side", "level")
 VALUES = {"dist": DISTS, "side": SIDES, "level": LEVELS}
+# The one attribute each moving shot changes; a shot not listed stays at its view.
+CHANGES = {"pushin": "dist", "pullout": "dist", "dollyzoom": "dist", "arcleft": "side", "arcright": "side",
+           "rise": "level", "lower": "level"}
 
 
 @dataclass(frozen=True, order=True)
@@ -67,46 +70,80 @@ def pair_key(a: View, b: View) -> frozenset:
     return frozenset((a, b))
 
 
+def _pattern(view: dict | None) -> tuple:
+    """((attribute, allowed values), ...) from {attribute: value or list of values}. An attribute that allows
+    every value says nothing and is left out."""
+    out = []
+    for k, v in sorted((view or {}).items()):
+        values = [v] if isinstance(v, str) else list(v or [])
+        bad = [x for x in values if x not in VALUES.get(k, ())]
+        if k not in VALUES or bad:
+            raise ValueError(f"invalid view attribute {k}={v}")
+        if values and set(values) != set(VALUES[k]):
+            out.append((k, tuple(x for x in VALUES[k] if x in values)))
+    return tuple(out)
+
+
+def _pattern_dict(pattern: tuple) -> dict:
+    return {k: v[0] if len(v) == 1 else list(v) for k, v in pattern}
+
+
+def _matches(pattern: tuple, view: View) -> bool:
+    return all(getattr(view, k) in values for k, values in pattern)
+
+
 @dataclass(frozen=True)
 class GoalFact:
-    """captured(person, shot, view pattern); unspecified attributes are absent from `view`."""
+    """One requested shot: the view it is taken from (for a movement, the view where it ends), and for a
+    movement the view where it starts. Attributes the instruction leaves open are absent. The goal of an
+    instruction is a list of these facts, to be captured in this order."""
     person: str
     shot: str
-    view: tuple = ()          # sorted ((attribute, value), ...)
+    view: tuple = ()          # ((attribute, (allowed values)), ...)
+    start: tuple = ()
 
     @staticmethod
-    def make(person: str, shot: str, view: dict | None = None) -> "GoalFact":
-        view = {k: v for k, v in (view or {}).items() if v is not None}
-        for k, v in view.items():
-            if k not in VALUES or v not in VALUES[k]:
-                raise ValueError(f"invalid view attribute {k}={v}")
-        return GoalFact(person, shot, tuple(sorted(view.items())))
+    def make(person: str, shot: str, view: dict | None = None, start: dict | None = None) -> "GoalFact":
+        """An attribute the shot does not change is the same at its start and its end, so it is kept in `view` only:
+        a push-in "from the front" also ends at the front. Contradicting values leave no allowed value."""
+        end, begin = dict(_pattern(view)), dict(_pattern(start))
+        for k in [k for k in begin if k != CHANGES.get(shot)]:
+            values = begin.pop(k)
+            end[k] = tuple(v for v in end.get(k, values) if v in values)
+        if shot == "dollyzoom" and "dist" in end and "dist" not in begin:
+            begin["dist"] = end.pop("dist")     # the size of the person in the picture, set where the shot starts
+        return GoalFact(person, shot, tuple(sorted(end.items())), tuple(sorted(begin.items())))
 
-    def pattern(self) -> dict:
-        return dict(self.view)
+    def starts_at(self, view: View) -> bool:
+        return _matches(self.start, view)
 
-    def matches(self, person: str, shot: str, view: View) -> bool:
-        if person != self.person or shot != self.shot:
-            return False
-        return all(getattr(view, k) == v for k, v in self.view)
-
-    def met_by(self, captured) -> bool:
-        return any(self.matches(p, s, v) for p, s, v in captured)
+    def ends_at(self, view: View) -> bool:
+        return _matches(self.view, view)
 
     def to_dict(self) -> dict:
-        return {"person": self.person, "shot": self.shot, "view": self.pattern()}
+        out = {"person": self.person, "shot": self.shot, "view": _pattern_dict(self.view)}
+        return {**out, "start": _pattern_dict(self.start)} if self.start else out
 
     def __str__(self) -> str:
-        pattern = ", ".join(f"{k}={v}" for k, v in self.view) or "any view"
-        return f"captured({self.person}, {self.shot}, {pattern})"
+        text = lambda pattern: " ".join("/".join(v) for _, v in pattern)
+        where = f" from {text(self.start)}" if self.start else ""
+        where += (" to " if self.start else " at ") + text(self.view) if self.view else ""
+        return f"{self.shot}{where}"
 
 
-def goals_from_dict(data: dict) -> list[GoalFact]:
-    return [GoalFact.make(g["person"], g["shot"], g.get("view") or {}) for g in data["goals"]]
+def goals_from_dicts(shots: list[dict], person: str = "person_1") -> list[GoalFact]:
+    return [GoalFact.make(s.get("person", person), s["shot"], s.get("view"), s.get("start")) for s in shots]
 
 
-def goals_to_dict(goals: list[GoalFact]) -> dict:
-    return {"goals": [g.to_dict() for g in goals]}
+@dataclass(frozen=True)
+class Capture:
+    """A shot the drone has taken. A movement repeated without a break while recording (two pull-backs in a row)
+    is one longer movement: `joined` marks the steps that continue the one before."""
+    person: str
+    shot: str
+    start: View
+    end: View
+    joined: bool = False
 
 
 @dataclass(frozen=True)
@@ -114,7 +151,8 @@ class State:
     airborne: bool = False
     recording: bool = False
     facing: tuple | None = None          # (person, View)
-    captured: frozenset = frozenset()    # {(person, shot, View)}
+    motion: str | None = None            # the movement being recorded, when the last step was one
+    captured: tuple = ()                 # Captures, in the order they were taken
 
     def view(self) -> View | None:
         return self.facing[1] if self.facing else None
@@ -129,7 +167,8 @@ class State:
             "airborne": self.airborne,
             "recording": self.recording,
             "facing": None if self.facing is None else {"person": self.facing[0], "view": self.facing[1].as_dict()},
-            "captured": [{"person": p, "shot": s, "view": v.as_dict()} for p, s, v in sorted(self.captured)],
+            "captured": [{"person": c.person, "shot": c.shot, "start": c.start.key(), "end": c.end.key(),
+                          "joined": c.joined} for c in self.captured],
         }
 
 

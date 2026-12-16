@@ -1,0 +1,2 @@
+# The instructions used during development, for python -m camdrone.eval --reading-only.
+instructions: [configs/guide_instructions.yaml, configs/extra_instructions.yaml]

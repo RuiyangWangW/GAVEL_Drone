@@ -1,205 +1,115 @@
-"""Instruction -> goal facts: LLM extraction with a rule-based fallback.
-
-The rule-based extractor is keyword matching over the guide's two cue tables (medium and shot; view
-words). It also serves the mock-planner path and the unit tests.
-"""
+"""Instruction -> goal: the LLM splits the sentence into an ordered list of shots (docs/goal_format.md) and the
+parts the drone cannot do. This is the only thing the LLM does."""
 from __future__ import annotations
 
 import json
-import re
+from dataclasses import dataclass, field
 
-from .primitives import SHOTS
-from .world import DISTS, LEVELS, SIDES, GoalFact, goals_from_dict, goals_to_dict
-
-# --- cue tables ---------------------------------------------------------------------------------
-PHOTO_CUES = r"\b(?:pictures?|photos?|photographs?|snapshots?|portraits?)\b"
-VIDEO_CUES = r"\b(?:videos?|clips?|film\w*|record\w*)\b"
-MOTION_CUES = [   # (pattern, shot); a named motion decides the shot, with or without "video"
-    (r"\bdolly[\s-]?zoom\w*", "dollyzoom"),
-    (r"\borbit\w*|\bcircl\w*\s+around\b", "orbit"),
-    (r"\bpush\w*\s+in\b|\bmov\w*\s+closer\b", "pushin"),
-    (r"\bpull\w*\s+back\b|\bmov\w*\s+away\b", "pullout"),
-    (r"\barc\w*\s+(?:to\s+)?(?:(?:the|my)\s+)?left\b", "arcleft"),
-    (r"\barc\w*\s+(?:to\s+)?(?:(?:the|my)\s+)?right\b", "arcright"),
-    (r"\bris(?:e|es|ing)\b", "rise"),
-    (r"\blower(?:s|ing)?\b|\bdescend\w*", "lower"),
-]
-VIEW_CUES = [     # (pattern, attribute, value); "left"/"right" are the person's own
-    (r"\bclose[\s-]?ups?\b", "dist", "close"),
-    (r"\bwaist[\s-]?up\b|\bmedium[\s-]?shot\b", "dist", "medium"),
-    (r"\bfull[\s-]?body\b", "dist", "far"),
-    (r"\bfrom\s+(?:the\s+)?front\b", "side", "front"),
-    (r"\bfrom\s+my\s+left\b", "side", "left"),
-    (r"\bfrom\s+my\s+right\b", "side", "right"),
-    (r"\bfrom\s+behind\b", "side", "back"),
-    (r"\blow[\s-]?angle\b", "level", "low"),
-    (r"\beye[\s-]?level\b", "level", "eye"),
-    (r"\babove\b|\bhigh[\s-]?angle\b", "level", "high"),
-]
-# Clause boundaries. A piece with no medium or motion cue is not a shot of its own: its view words join
-# the neighbouring shot, so splitting generously is safe.
-CLAUSE_SPLIT = (r"\s*(?:,?\s*\band\s+then\b|,?\s*\bthen\b|;|\.\s+|,|\bfollowed\s+by\b|\bafter\s+that\b|\bnext\b"
-                r"|\band\b(?=\s+(?:take|get|record|film|capture|shoot|snap|grab|make|photograph|orbit|circle|push|"
-                r"pull|move|arc|rise|lower|descend|dolly|hold|a|an)\b))\s*")
+from .primitives import MOVES, SHOTS
+from .world import DISTS, LEVELS, SIDES, GoalFact, goals_from_dicts
 
 
-def _shot(text: str) -> str | None:
-    """The shot a clause asks for, or None when it has no medium or motion cue."""
-    photo = re.search(PHOTO_CUES, text)
-    video = re.search(VIDEO_CUES, text)
-    motion, first = None, None
-    for pattern, shot in MOTION_CUES:
-        m = re.search(pattern, text)
-        if m and (first is None or m.start() < first):
-            motion, first = shot, m.start()
-    if photo and not video:
-        return "photo"          # the word choice decides: "photo" is never turned into a recorded move
-    if motion:
-        return motion
-    if video:
-        return "hold"
-    return None
+@dataclass
+class Goal:
+    shots: list[GoalFact]
+    unsupported: list[str] = field(default_factory=list)     # parts of the request the drone cannot do
+    words: list[str] = field(default_factory=list)           # the words of the instruction behind each shot
+    llm_calls: int = 0
+
+    def to_dict(self) -> dict:
+        return {"shots": [{**g.to_dict(), "words": w} for g, w in zip(self.shots, self.words)],
+                "unsupported": self.unsupported}
 
 
-def _view(text: str) -> dict:
-    for pattern, _ in MOTION_CUES[4:6]:      # "arc to my right" names a motion, not a side
-        text = re.sub(pattern, " ", text)
-    view = {}
-    for pattern, attr, value in VIEW_CUES:
-        if attr not in view and re.search(pattern, text):
-            view[attr] = value
-    return view
-
-
-def rule_based(instruction: str, persons: list[str]) -> list[GoalFact]:
-    person = persons[0]         # one person: "me" and "the person" resolve to person_1
-    pieces = [c.lower() for c in re.split(CLAUSE_SPLIT, instruction.strip(), flags=re.IGNORECASE) if c and c.strip(" .")]
-    shots: list[list] = []      # [shot, view]
-    pending: dict = {}          # view words seen before the first shot
-    for piece in pieces:
-        shot, view = _shot(piece), _view(piece)
-        if shot is None:
-            target = shots[-1][1] if shots else pending
-            for k, v in view.items():
-                target.setdefault(k, v)
-            continue
-        for k, v in pending.items():
-            view.setdefault(k, v)
-        pending = {}
-        shots.append([shot, view])
-    if not shots:
-        shots = [["photo", pending]]    # neither a medium nor a motion: photo
-    return [GoalFact.make(person, shot, view) for shot, view in shots]
-
-
-# --- LLM extraction ------------------------------------------------------------------------------
 def goal_schema(persons: list[str]) -> dict:
-    return {
-        "type": "object",
-        "properties": {
-            "goals": {
-                "type": "array",
-                "minItems": 1,
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "person": {"type": "string", "enum": list(persons)},
-                        "shot": {"type": "string", "enum": list(SHOTS)},
-                        "view": {
-                            "type": "object",
-                            "properties": {
-                                "dist": {"type": "string", "enum": list(DISTS)},
-                                "side": {"type": "string", "enum": list(SIDES)},
-                                "level": {"type": "string", "enum": list(LEVELS)},
-                            },
-                            "additionalProperties": False,
-                        },
-                    },
-                    "required": ["person", "shot", "view"],
-                    "additionalProperties": False,
-                },
-            }
-        },
-        "required": ["goals"],
-        "additionalProperties": False,
-    }
+    allowed = lambda values: {"type": "array", "items": {"type": "string", "enum": list(values)}, "minItems": 1}
+    view = {"type": "object", "additionalProperties": False,
+            "properties": {"dist": allowed(DISTS), "side": allowed(SIDES), "level": allowed(LEVELS)}}
+    shot = {"type": "object", "additionalProperties": False, "required": ["words", "person", "shot", "start", "view"],
+            "properties": {"words": {"type": "string"}, "person": {"type": "string", "enum": list(persons)},
+                           "shot": {"type": "string", "enum": list(SHOTS)}, "start": view, "view": view}}
+    return {"type": "object", "additionalProperties": False, "required": ["shots", "unsupported"],
+            "properties": {"shots": {"type": "array", "items": shot},
+                           "unsupported": {"type": "array", "items": {"type": "string"}}}}
 
 
-GOAL_SYSTEM = """You turn an instruction for a camera drone into goal facts. Each goal fact asks for one shot of one person.
+GOAL_SYSTEM = """You turn what a person says to a camera drone into the list of shots the drone must film. The drone is indoors and films one person at a time, always facing them.
 
-Medium and shot:
-| Cue in the instruction | Goal shot |
-| "picture", "photo", "snapshot", "portrait" | photo |
-| "video", "clip", "film", "record", with no motion named | hold |
-| A named motion, with or without the word "video" | that motion: "orbit" or "circle around" gives orbit; "push in" or "move closer" gives pushin; "pull back" or "move away" gives pullout; "dolly zoom" gives dollyzoom; "rise" gives rise; "lower" or "descend" gives lower; "arc left" and "arc right" give arcleft and arcright |
-| Neither a medium nor a motion | photo |
+Shots:
+- photo: one still picture (picture, photo, snapshot, portrait, shot; none of these words says anything about the distance). Also the default when nothing hints at video and no camera movement is asked for.
+- hold: a short video from one place. Any request to film, record or make a video or clip that names no camera movement.
+- orbit: a video of one full circle around the person.
+- dollyzoom: a video backing away while zooming in, so the person keeps the same size.
+- pushin, pullout: a video moving towards the person, or away from them.
+- arcleft, arcright: a video moving part of the way around the person. arcright goes front -> left -> back -> right -> front (sides of the person), arcleft goes front -> right -> back -> left -> front.
+- rise, lower: a video moving straight up, or straight down.
 
-View words:
-| Words | Attribute |
-| close-up, waist-up or medium shot, full-body | dist = close, medium, far |
-| from the front, from my left, from my right, from behind | side = front, left, right, back |
-| low angle, eye level, from above or high angle | level = low, eye, high |
+A view says where the drone is. Left and right are the person's own.
+- dist: close (close-up, tight, face, head and shoulders), medium (waist up), far (full body, head to toe, wide, from far away).
+- side: front, left, right, back.
+- level: low (low angle, from below), eye (eye level), high (from above, high angle, overhead).
+
+For each shot give, in this order:
+- words: the words of the instruction that ask for this shot, copied.
+- person: who is filmed. The persons here are: {persons}. "Me" is {first}.
+- shot: one of the names above.
+- start: for a moving shot, the view where the movement starts, if the instruction says so. Empty for photo, hold and orbit.
+- view: the view of the shot; for a moving shot, the view where the movement ends. What the movement does not change (the side during a push-in, the distance during an arc) also goes here. For a dollyzoom, dist is the size of the person in the picture, which stays the same.
 
 Rules:
-- Attributes the instruction does not mention stay unspecified: leave them out of "view".
-- "Left" and "right" in view words are the person's own left and right. The direction in "arc left"/"arc right" is a motion, not a side.
-- One goal fact per requested shot, in the order the instruction asks for them. View words belong to the shot they describe.
-- The persons in the scene are: {persons}. With one person, "me" and "the person" both mean {first}.
+- Give only view attributes that the instruction states or clearly implies. Leave out the others; never guess them.
+- An attribute is a list of allowed values. Usually it holds one; "from the side" allows left and right.
+- List the shots in the order they must be filmed. This can differ from the order of the words.
+- Every requested shot gets its own entry, also when several are alike: "two photos" is two entries.
+- Do not add shots that were not asked for. Starting and stopping the camera, taking off, landing, and getting into position are done by the drone anyway; they are neither shots nor unsupported: "go behind me and take a photo" is only a photo from the back.
+- A request for a picture is always a photo. A movement that only leads up to a photo, with nothing about video, is getting into position.
+- An arc between two sides takes the shorter way round.
+- A view holds for the next shot only when the instruction says so ("same", "from there").
 
-Reply with JSON only, matching this JSON schema:
-{schema}"""
+The drone cannot: take a photo while it records (such a photo is not listed as a shot), follow a person who walks, film other people, objects or rooms, choose how fast or how long a shot is (words such as "slowly" or "for ten seconds"), zoom without moving (except dollyzoom), use sound, light or filters, or talk. Copy the words that ask for such things into "unsupported" and still list the shots that can be done. If nothing is impossible, "unsupported" is empty. Greetings, reasons, and what the person is doing themselves are neither shots nor unsupported.
 
+Reply with JSON only."""
+
+_P = "person_1"
 GOAL_EXAMPLES = [
     ("Grab a waist-up shot of me from my right.",
-     {"goals": [{"person": "person_1", "shot": "photo", "view": {"dist": "medium", "side": "right"}}]}),
-    ("Film me while you pull back, from a low angle.",
-     {"goals": [{"person": "person_1", "shot": "pullout", "view": {"level": "low"}}]}),
-    ("Take a snapshot of me from above, then record a clip of me.",
-     {"goals": [{"person": "person_1", "shot": "photo", "view": {"level": "high"}},
-                {"person": "person_1", "shot": "hold", "view": {}}]}),
+     {"shots": [{"words": "a waist-up shot of me from my right", "person": _P, "shot": "photo", "start": {},
+                 "view": {"dist": ["medium"], "side": ["right"]}}], "unsupported": []}),
+    ("I'm cooking! Climb from down low until you look down on me, and keep the camera rolling.",
+     {"shots": [{"words": "Climb from down low until you look down on me, and keep the camera rolling", "person": _P,
+                 "shot": "rise", "start": {"level": ["low"]}, "view": {"level": ["high"]}}], "unsupported": []}),
+    ("Before you film me backing off, get two pictures from either side, then chase me down the hall.",
+     {"shots": [{"words": "two pictures from either side", "person": _P, "shot": "photo", "start": {},
+                 "view": {"side": ["left", "right"]}},
+                {"words": "two pictures from either side", "person": _P, "shot": "photo", "start": {},
+                 "view": {"side": ["left", "right"]}},
+                {"words": "film me backing off", "person": _P, "shot": "pullout", "start": {}, "view": {}}],
+      "unsupported": ["chase me down the hall"]}),
+    ("Swing round from my back to my left side on video, ending with my whole body in the frame.",
+     {"shots": [{"words": "Swing round from my back to my left side on video, ending with my whole body in the frame",
+                 "person": _P, "shot": "arcleft", "start": {"side": ["back"]}, "view": {"dist": ["far"], "side": ["left"]}}],
+      "unsupported": []}),
 ]
 
 
 def goal_messages(instruction: str, persons: list[str]) -> list[dict]:
-    messages = [{"role": "system", "content": GOAL_SYSTEM.format(persons=", ".join(persons), first=persons[0],
-                                                                    schema=json.dumps(goal_schema(persons)))}]
+    messages = [{"role": "system", "content": GOAL_SYSTEM.format(persons=", ".join(persons), first=persons[0])}]
     for text, reply in GOAL_EXAMPLES:
-        messages.append({"role": "user", "content": f"Instruction: {text}"})
-        messages.append({"role": "assistant", "content": json.dumps(reply)})
-    messages.append({"role": "user", "content": f"Instruction: {instruction}"})
-    return messages
+        messages += [{"role": "user", "content": f"Instruction: {text}"}, {"role": "assistant", "content": json.dumps(reply)}]
+    return messages + [{"role": "user", "content": f"Instruction: {instruction}"}]
 
 
-def _validate(reply: str, schema: dict) -> tuple[list[GoalFact] | None, str | None]:
+def parse(reply: str, persons: list[str]) -> Goal:
     import jsonschema
-    try:
-        data = json.loads(reply)
-        jsonschema.validate(data, schema)
-        return goals_from_dict(data), None
-    except (json.JSONDecodeError, jsonschema.ValidationError, ValueError, KeyError) as e:
-        return None, f"{type(e).__name__}: {str(e).splitlines()[0]}"
+    data = json.loads(reply)
+    jsonschema.validate(data, goal_schema(persons))
+    moving = {p.lower() for p in MOVES} | {"dollyzoom"}
+    shots = [{**s, "start": s["start"] if s["shot"] in moving else {}} for s in data["shots"]]
+    return Goal(goals_from_dicts(shots), data["unsupported"], [s["words"] for s in shots])
 
 
-def extract(instruction: str, persons: list[str], llm=None, retries: int = 1) -> tuple[list[GoalFact], dict]:
-    """Goal facts and a record of how they were obtained."""
-    if llm is None:
-        return rule_based(instruction, persons), {"method": "rule_based", "llm_calls": 0}
-    schema = goal_schema(persons)
-    messages = goal_messages(instruction, persons)
-    errors = []
-    for attempt in range(1 + retries):
-        try:
-            reply = llm.chat_json("goal", messages, schema, "goal")
-        except Exception as e:
-            errors.append(f"call failed: {type(e).__name__}: {e}")
-            continue
-        goals, error = _validate(reply, schema)
-        if goals is not None:
-            return goals, {"method": "llm", "llm_calls": attempt + 1, "errors": errors}
-        errors.append(error)
-        messages = messages + [{"role": "assistant", "content": reply},
-                               {"role": "user", "content": f"That reply does not match the schema: {error}. Reply again with valid JSON."}]
-    return rule_based(instruction, persons), {"method": "rule_based_fallback", "llm_calls": 1 + retries, "errors": errors}
-
-
-__all__ = ["extract", "rule_based", "goal_schema", "goals_to_dict"]
+def extract(instruction: str, persons: list[str], llm) -> Goal:
+    """One LLM call with structured output. A reply that does not parse ends the run with an error."""
+    goal = parse(llm.chat_json("goal", goal_messages(instruction, persons), goal_schema(persons), "goal"), persons)
+    goal.llm_calls = 1
+    return goal

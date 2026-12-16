@@ -19,7 +19,7 @@ from ..trajectories import Builder, Segment
 from ..world import World
 from . import person as person_mod
 from .affordance import Grid, person_keep_out
-from .mppi import ensure_field
+from .mppi import MPPIController, ensure_field
 from .scene import add_person, load_house, person_transform
 
 MISS = 0xFFFFFFFF
@@ -157,6 +157,8 @@ class VideoRenderer:
             self.r.attach(1, 1)
             self.person = self.r.spawn(1, body_asset, hyperlux.Pose(person_transform(p)))
         tp = world.extra["third_person"]
+        if tp is None:
+            raise RuntimeError(f"no video from this spot: {world.extra['third_person_missing']}")
         self.third = self.r.camera(position=tuple(tp["position"]), look_at=tuple(tp["look_at"]),
                                    fov=hfov_from_vfov(cfg["executor"]["third_person_vfov_deg"], self.W / self.H)).reshape(12)
         self.phase = np.zeros(drone.num_coordinates, np.float32)
@@ -211,6 +213,7 @@ class SegmentRecord:
     photo_check: dict | None = None    # the photo frame (TAKEPHOTO)
     positions: list = field(default_factory=list)   # drone positions at every frame of this segment
     radii: list = field(default_factory=list)
+    vfovs: list = field(default_factory=list)       # the lens at the same frames
 
 
 @dataclass
@@ -226,6 +229,7 @@ class Flight:
     rms_body_rate: float | None = None  # deg/s, roll and pitch rate (dynamic mode)
     min_clearance: float | None = None  # m, where the reference keeps the drone clearance (not take-off, touch-down)
     min_person_distance: float = 0.0    # m, from the person's vertical axis
+    min_body_distance: float = 0.0      # m, from the nearest point of the body as it moves
     fps: float = 0.0
     dt: float = 0.0
 
@@ -235,7 +239,8 @@ class Flight:
                 "max_tracking_error_m": round(self.max_tracking_error, 4),
                 "rms_tracking_error_m": round(self.rms_tracking_error, 4), "max_tilt_deg": round(self.max_tilt, 2),
                 "rms_body_rate_deg_s": r(self.rms_body_rate, 2), "min_clearance_m": r(self.min_clearance, 3),
-                "min_person_distance_m": round(self.min_person_distance, 3), "video_fps": self.fps, "dt": self.dt,
+                "min_person_distance_m": round(self.min_person_distance, 3),
+                "min_body_distance_m": round(self.min_body_distance, 3), "video_fps": self.fps, "dt": self.dt,
                 "frames": len(self.frames), "aborted": self.aborted}
 
 
@@ -259,7 +264,7 @@ def side_by_side(third, onboard, t: float, tag: str | None):
 
 class Executor:
     def __init__(self, world: World, world_dir: Path, cfg: dict, mode: str = "dynamic", save_video: bool = False,
-                 out_dir: Path | None = None, controller_factory=None):
+                 out_dir: Path | None = None):
         from hyperdrone import dynamics
         self.world, self.world_dir, self.cfg, self.mode = world, Path(world_dir), cfg, mode
         ex = cfg["executor"]
@@ -282,9 +287,7 @@ class Executor:
         activity = world.persons["person_1"].activity
         self.act = None if activity == person_mod.STAND else person_mod.load(activity)
         self.out_dir = out_dir
-        self.controller = controller_factory(self) if (mode == "dynamic" and controller_factory) else None
-        if mode == "dynamic" and self.controller is None:
-            raise ValueError("dynamic mode needs a controller")
+        self.controller = MPPIController(self) if mode == "dynamic" else None
         self.writers = {}
 
     # --- drone state --------------------------------------------------------------------------------
@@ -338,6 +341,11 @@ class Executor:
         """The person's activity frame at the current flight time (0 for the standing person)."""
         return 0 if self.act is None else self.act.frame(self.steps * self.dt)
 
+    def _body_distance(self) -> float:
+        """Distance from the drone to the nearest point of a person's body right now."""
+        return min(float(np.linalg.norm(person_mod.body_points(p, self._person_frame()) - self.p, axis=1).min())
+                   for p in self.world.persons.values())
+
     def _camera(self, aim):
         return self.p - (0.0, 0.0, self.cfg["camera"]["mount_below_drone"])
 
@@ -345,6 +353,8 @@ class Executor:
         self.frame_index += 1
         err = float(np.linalg.norm(self.p - ref))
         person_dist = min(float(np.hypot(*(self.p[:2] - np.asarray(p.position)))) for p in self.world.persons.values())
+        body_dist = self._body_distance()
+        self.body_dists.append(body_dist)
         cam = self._camera(seg.aim[j])
         check = None
         if self.frame_index % self.cfg["executor"]["check_every"] == 0:
@@ -352,11 +362,13 @@ class Executor:
         self.flight.frames.append({"frame": self.frame_index, "t": round(self.steps * self.dt, 3), "si": rec.si,
                                    "pos": self.p.round(4).tolist(), "ref": np.asarray(ref).round(4).tolist(),
                                    "err": round(err, 4), "person_dist": round(person_dist, 3),
+                                   "body_dist": round(body_dist, 3),
                                    "recording": seg.recording, "check": check})
         rec.positions.append(self.p.copy())
         if seg.person is not None:
             pp = self.world.persons[seg.person].position
             rec.radii.append(float(np.hypot(self.p[0] - pp[0], self.p[1] - pp[1])))
+            rec.vfovs.append(float(seg.vfov[j]))
         if self.video is not None:
             prev = (self.p_prev - (0.0, 0.0, self.cfg["camera"]["mount_below_drone"]), self.p_prev, self.q_prev)
             onboard, third = self.video.render(cam, seg.aim[j], seg.vfov[j], self.p, self.q, self.rpm(), prev, self.dt,
@@ -375,6 +387,9 @@ class Executor:
                              "primitive": seg.primitive, "index": seg.index})
             if person_dist < mon["min_person_distance"]:
                 raise Abort({"reason": "too_close_to_person", "distance_m": round(person_dist, 3),
+                             "frame": self.frame_index, "primitive": seg.primitive, "index": seg.index})
+            if body_dist < mon["min_body_distance"]:
+                raise Abort({"reason": "too_close_to_body", "distance_m": round(body_dist, 3),
                              "frame": self.frame_index, "primitive": seg.primitive, "index": seg.index})
 
     def _step(self, rec: SegmentRecord, seg: Segment, j: int):
@@ -421,7 +436,7 @@ class Executor:
         self.flight = Flight(fps=self.fps, dt=self.dt)
         self.frame_index, self.steps, self.errors, self.landing = 0, 0, [], False
         self.photos, self.last_third = 0, None
-        self.tilts, self.rates, self.clearances, self.person_dists = [], [], [], []
+        self.tilts, self.rates, self.clearances, self.person_dists, self.body_dists = [], [], [], [], []
         segments = self.builder.build(steps)
         self._reset(self.builder.pad, float(segments[0].yaw[0]))
         try:
@@ -446,6 +461,7 @@ class Executor:
             self.flight.rms_body_rate = math.degrees(float(np.sqrt((np.asarray(self.rates) ** 2).mean())))
         self.flight.min_clearance = min(self.clearances, default=None)
         self.flight.min_person_distance = min(self.person_dists, default=0.0)
+        self.flight.min_body_distance = min(self.body_dists, default=0.0)
         return self.flight
 
     def _finish(self, rec: SegmentRecord, seg: Segment):
