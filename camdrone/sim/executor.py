@@ -9,6 +9,7 @@ activity (sim/person.py) is an overlay in both renderers, showing the activity's
 """
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,6 +18,7 @@ import numpy as np
 
 from ..trajectories import Builder, Segment
 from ..world import World
+from . import drone as drone_mod
 from . import person as person_mod
 from .affordance import Grid, person_keep_out
 from .mppi import MPPIController, ensure_field
@@ -119,13 +121,11 @@ class CheckRenderer:
 
 
 class VideoRenderer:
-    """960x540 RGB, camera 0 onboard, camera 1 third-person; the x500 overlay is attached to camera 1 only."""
+    """960x540 RGB, camera 0 onboard, camera 1 third-person; the drone overlay is attached to camera 1 only."""
 
     def __init__(self, world: World, cfg: dict, sim):
-        import conta
         import hyperlux
-        from hyperdrone import Rotorcraft, articulate
-        from hyperdrone.examples.data import RIGGED_MODELS
+        from hyperdrone import Rotorcraft
         from hyperlux.camera import RGB, CameraSpec
         self.hl, self.RGB = hyperlux, RGB
         self.W, self.H = cfg["executor"]["video_size"]
@@ -134,11 +134,11 @@ class VideoRenderer:
         self.act = None if p.activity == person_mod.STAND else person_mod.load(p.activity)
         if self.act is None:
             add_person(scene, world, "person_1", "high")
-        drone = hyperlux.load_assembly(conta.resolve(RIGGED_MODELS["x500"]), fidelity="high")
+        drone = drone_mod.assembly(cfg["drone"]["body"])
         rotors = sim.parameters["dynamics"]["dynamics"]
-        articulate(drone)
         self.rotorcraft = Rotorcraft(drone, rotor_positions=rotors["rotor_positions"],
                                      rotor_torque_directions=rotors["rotor_torque_directions"])
+        self.scale = {"x500": self.rotorcraft.scale, "real": 1.0}[cfg["drone"]["size"]]
         assets = hyperlux.AssetPool()
         asset = assets.add_assembly(drone)
         body = person_mod.assembly(p.activity, "high") if self.act is not None else None
@@ -151,7 +151,7 @@ class VideoRenderer:
         body_asset = assets.add_assembly(body) if body is not None else None
         self.r.init(scene, asset_pool=assets)
         self.r.attach(1, 0)          # only the third-person camera sees the drone
-        self.placement = self.r.spawn(0, asset, hyperlux.Pose(hyperlux.make_transform(), scale=self.rotorcraft.scale))
+        self.placement = self.r.spawn(0, asset, hyperlux.Pose(hyperlux.make_transform(), scale=self.scale))
         if body is not None:         # both cameras see the person's activity (overlay 1)
             self.r.attach(0, 1)
             self.r.attach(1, 1)
@@ -173,7 +173,7 @@ class VideoRenderer:
                             coordinates=person_mod.coordinates(self.act.frames, frame))
         prev = prev or (cam_pos, drone_pos, drone_quat)
         pose = lambda pos, q: hl.Pose(hl.make_transform(position=tuple(map(float, pos)), orientation_wxyz=tuple(map(float, q))),
-                                      scale=self.rotorcraft.scale)
+                                      scale=self.scale)
         phase_close = self.phase + np.asarray(rpm, np.float32) * (2 * np.pi / 60) * dt
         self.r.set_pose(self.placement, pose(prev[1], prev[2]), pose(drone_pos, drone_quat),
                         coordinates=self.rotorcraft.coordinates(self.phase),
@@ -380,6 +380,8 @@ class Executor:
             self.last_third = third
             self._writer("demo.mp4").append_data(side_by_side(third, onboard, self.steps * self.dt,
                                                               "REC" if seg.recording else None))
+            self.track["path"].append([round(self.demo_frames / self.fps, 2), *self.p.round(3).tolist()])
+            self.demo_frames += 1
         if not self.landing:
             mon = self.cfg["monitor"]
             if err > mon["max_tracking_error"]:
@@ -436,6 +438,7 @@ class Executor:
         self.flight = Flight(fps=self.fps, dt=self.dt)
         self.frame_index, self.steps, self.errors, self.landing = 0, 0, [], False
         self.photos, self.last_third = 0, None
+        self.demo_frames, self.track = 0, {"steps": [], "path": []}     # in the time of demo.mp4, which holds the photos
         self.tilts, self.rates, self.clearances, self.person_dists, self.body_dists = [], [], [], [], []
         segments = self.builder.build(steps)
         self._reset(self.builder.pad, float(segments[0].yaw[0]))
@@ -444,14 +447,19 @@ class Executor:
                 rec = SegmentRecord(si, seg.index, seg.primitive, seg.person, seg.shot, seg.view_start, seg.view_end,
                                     frame_start=self.frame_index + 1, step_start=self.steps)
                 self.flight.segments.append(rec)
+                start = self.demo_frames / self.fps
                 self._fly(rec, seg)
                 self._finish(rec, seg)
+                self.track["steps"].append({"primitive": seg.primitive, "index": seg.index, "start": round(start, 2),
+                                            "end": round(self.demo_frames / self.fps, 2)})
         except Abort as abort:
             self.flight.aborted = abort.args[0]
             rec.frame_end, rec.step_end, rec.end_position = self.frame_index, self.steps, self.p.round(4).tolist()
             self._emergency_land(seg)
         finally:
             self.close()
+        if self.video is not None:
+            (self.out_dir / "track.json").write_text(json.dumps(self.track))
         self.flight.duration = self.steps * self.dt
         e = np.asarray(self.errors) if self.errors else np.zeros(1)
         self.flight.max_tracking_error = float(e.max())
@@ -481,6 +489,7 @@ class Executor:
                 for _ in range(int(round(self.cfg["executor"]["photo_hold"] * self.fps))):
                     w.append_data(onboard)
                     d.append_data(shown)
+                    self.demo_frames += 1
         if seg.shot is not None and seg.view_end is not None:
             aim = self.world.aim_point(seg.person, seg.view_end.dist)
             rec.end_check = self.check.render(cam, aim, self.cfg["camera"]["vfov_deg"], self._person_frame())

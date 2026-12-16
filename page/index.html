@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GAVEL camera drone</title>
+<meta name="claude:search" content="Project page for GAVEL, a simulated indoor camera drone that films a person from one sentence. Plays demo flights with the drone's camera and an outside view side by side, over a timeline of the flight plan and a live map, and explains the planning method, test results and limits. Grey and black with an orange pointer, like a precision instrument. Also: research project page, robotics demo.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--panel:light-dark(#f7f7f8,#1e2023);--ink:light-dark(#0c0d0e,#f0f1f2);--soft:light-dark(#54585e,#a3a8af);--line:light-dark(#b9bcc1,#3d4147);--solid:light-dark(#c6c9ce,#33373d);--hot:#ff4f00;--hottext:light-dark(#b83900,#ff7a3d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.55 Geist,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
+.in{max-width:1240px;margin:auto}
+h1,h2,h3{font-weight:500;line-height:1.08;margin:0;text-wrap:balance}
+h1{font-size:clamp(32px,4.4vw,52px);letter-spacing:-.025em}
+h2{font-size:clamp(26px,3vw,38px);letter-spacing:-.02em;margin-bottom:14px}
+h3{font-size:18px}
+p{margin:0 0 14px;max-width:66ch}
+.soft{color:var(--soft)}
+a{color:inherit}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+header.band{padding-top:clamp(20px,2.6vw,36px);padding-bottom:0}
+.lead{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px 40px;align-items:end}
+.lead p{font-size:18px;margin:0}
+#ask{font-size:clamp(21px,2.5vw,32px);line-height:1.25;font-weight:500;letter-spacing:-.015em;margin:26px 0 16px;max-width:none;min-height:1.25em}
+.views{display:grid;grid-template-columns:minmax(0,1.62fr) minmax(0,1fr);gap:8px}
+.views>div{display:grid;gap:8px;grid-template-rows:auto minmax(0,1fr)}
+video,.views img{display:block;width:100%;aspect-ratio:16/9;background:#000;object-fit:cover}
+#map{background:var(--panel);width:100%;height:100%;min-height:150px;display:block}
+.scale{display:grid;grid-template-columns:48px minmax(0,1fr);gap:12px;align-items:center;margin-top:14px}
+#play{width:48px;height:48px;border:0;border-radius:50%;background:var(--ink);color:var(--bg);display:grid;place-items:center}
+#play svg{width:20px;fill:currentColor}
+.ruler{position:relative;height:76px}
+#steps{position:absolute;inset:0 0 auto;height:44px;display:flex;border-top:2px solid var(--ink)}
+#steps span{border-left:1px solid var(--line);padding:7px 0 0 6px;font-size:14px;line-height:1.2;white-space:nowrap;overflow:hidden;color:var(--soft)}
+#steps span.now{color:var(--ink);font-weight:600}
+#rec{position:absolute;inset:48px 0 auto;height:8px}
+#rec i{position:absolute;height:8px;background:var(--ink)}
+#rec b{position:absolute;width:12px;height:12px;border-radius:50%;background:var(--ink);top:-2px;margin-left:-12px}
+#pin{position:absolute;top:-8px;height:70px;width:3px;margin-left:-1px;background:var(--hot);pointer-events:none}
+#seek{position:absolute;inset:0;width:100%;height:60px;margin:0;opacity:0;cursor:ew-resize}
+.ruler:focus-within{outline:3px solid var(--hot);outline-offset:4px}
+.key{font-size:14px;color:var(--soft);display:flex;flex-wrap:wrap;gap:4px 20px;margin-top:2px}
+.key span{display:inline-flex;align-items:center;gap:7px}
+.key i{width:22px;height:8px;background:var(--ink)}.key b{width:10px;height:10px;border-radius:50%;background:var(--ink)}
+#pick{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x proximity;padding:20px 3px 14px;margin-top:10px}
+#pick button{flex:0 0 212px;scroll-snap-align:start;text-align:start;background:none;border:0;padding:0;font-size:14px;line-height:1.35;color:var(--soft)}
+#pick img{width:100%;aspect-ratio:16/9;object-fit:cover;display:block;margin-bottom:8px;border-bottom:4px solid transparent}
+#pick [aria-pressed=true]{color:var(--ink)}#pick [aria-pressed=true] img{border-color:var(--hot)}
+.dark{background:light-dark(#0c0d0e,#0c0d0e);color:#f0f1f2;--ink:#f0f1f2;--soft:#a3a8af;--line:#3d4147;--panel:#1a1c1f;--solid:#33373d;--hottext:#ff7a3d;--bg:#0c0d0e}
+.flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;margin-top:30px;border-top:2px solid var(--ink)}
+.flow>div{padding:16px 20px 0 0;border-left:1px solid var(--line);padding-left:16px}
+.flow h3{margin-bottom:8px}
+.flow p{font-size:15px;color:var(--soft)}
+.flow .real{color:var(--ink);font-size:15px;line-height:1.5}
+.real ol,.real ul{margin:0;padding-left:20px}
+.real q{color:var(--soft);quotes:"“" "”"}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:28px 56px}
+.fig{display:grid;gap:16px}
+.bar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;font-size:15px}
+.bar strong{font-size:28px;font-weight:500;line-height:1;letter-spacing:-.02em}
+.bar span{align-self:end}
+.bar div{grid-column:1/-1;height:14px;background:var(--solid)}
+.bar div i{display:block;height:100%;background:var(--ink)}
+.bar.best div i{background:var(--hot)}
+.craft{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:28px 48px;align-items:center}
+.craft img{width:100%;display:block}
+.limits{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px 40px;margin-top:22px}
+.limits h3{margin-bottom:6px}.limits p{font-size:15px;color:var(--soft);margin:0}
+footer{font-size:14px;color:var(--soft);border-top:2px solid var(--ink)}
+footer p{max-width:90ch}
+@media(max-width:900px){.lead,.two,.craft{grid-template-columns:minmax(0,1fr)}.flow{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:26px}.limits{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.views{grid-template-columns:minmax(0,1fr)}#map{height:240px}.flow,.limits{grid-template-columns:minmax(0,1fr)}.flow>div{border-left:0;padding:14px 0 0}#steps span{font-size:0;padding:0}#steps span.now{font-size:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="in">
+  <div class="lead">
+    <h1>GAVEL: a camera drone that films what you ask for</h1>
+    <p>One sentence goes in. The drone works out the shots, proves the flight is possible, flies it and checks the footage. Everything here runs in simulation.</p>
+  </div>
+  <p id="ask" aria-live="polite"></p>
+  <div class="views">
+    <video id="drone" muted playsinline loop preload="auto" aria-label="What the drone's camera sees"></video>
+    <div>
+      <video id="outside" muted playsinline loop preload="auto" aria-label="The flight seen from a fixed camera in the room"></video>
+      <svg id="map" role="img" aria-label="The room from above with the person, the camera views and the drone's path"></svg>
+    </div>
+  </div>
+  <div class="scale">
+    <button id="play" aria-label="Pause"></button>
+    <div class="ruler"><div id="steps"></div><div id="rec"></div><div id="pin"></div><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Position in the flight"></div>
+  </div>
+  <div class="key"><span id="now" style="color:var(--ink);font-weight:600"></span><span><i></i>recording</span><span><b></b>photo</span><span>On the map: three dots per camera position, for low, eye level and high. Hollow dots are blocked.</span></div>
+  <div id="pick" role="group" aria-label="Demo flights"></div>
+</div></header>
+
+<section class="band dark" id="how"><div class="in">
+  <h2>How one sentence becomes a flight</h2>
+  <p class="soft">The language model only reads the request. It never plans. The plan comes from a search that can prove a route exists, or name the view that is blocked. This is what happened in the flight selected above:</p>
+  <div class="flow">
+    <div><h3>Read the request</h3><p>A language model splits the sentence into an ordered list of shots, and lists anything the drone can't do.</p><div class="real" id="goals"></div></div>
+    <div><h3>Search for a plan</h3><p>A graph holds 36 camera views around the person and which of them are free. A search over 15 actions finds the plan with the least flying between shots.</p><div class="real" id="plan"></div></div>
+    <div><h3>Fly it</h3><p>Every action has a smooth reference path, planned in advance. A predictive controller follows it 25 times a second and steers clear of furniture and moving arms.</p><div class="real" id="flight"></div></div>
+    <div><h3>Check the footage</h3><p>Each shot is measured: is the person visible, centred and the right size, and did the camera end up where it should?</p><div class="real" id="checks"></div></div>
+  </div>
+</div></section>
+
+<section class="band" id="results"><div class="in" id="res"></div></section>
+
+<section class="band" style="background:var(--panel)" id="drone-model"><div class="in craft">
+  <img src="drone.webp" alt="The drone: a flat rounded shell with four ducted propellers and a camera window at the front">
+  <div><h2>The drone</h2>
+  <p>A small ducted drone: four guarded propellers, a camera behind the front window and two sensors facing down.</p>
+  <p class="soft" id="craftnote"></p></div>
+</div></section>
+
+<section class="band"><div class="in">
+  <h2>What it can't do yet</h2>
+  <div class="limits">
+    <div><h3>It knows the room in advance</h3><p>The map of the home and the person's position come from the simulator. Nothing is sensed by the drone.</p></div>
+    <div><h3>The person stays in one place</h3><p>They dance, wave, stretch or sit, but don't walk around. There is one person per flight.</p></div>
+    <div><h3>It films ten kinds of shot</h3><p>Photo, hold, orbit, dolly zoom, push in, pull out, arc left, arc right, rise and lower. Requests beyond these are reported, not attempted.</p></div>
+  </div>
+</div></section>
+
+<footer class="band"><div class="in">
+  <p>Homes: ProcTHOR and the Habitat Synthetic Scenes Dataset (HSSD). Person and motions: Microsoft Rocketbox. Simulation: HyperDrone and hyperlux. Language model: Qwen3.8-27B, run locally.</p>
+</div></footer>
+
+<script src="data.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i),D=window.DEMOS;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+const NAME={TAKEOFF:'Take off',NAVIGATETO:'Fly to the person',STARTRECORDING:'Start recording',STOPRECORDING:'Stop recording',TAKEPHOTO:'Photo',HOLD:'Hold still',ORBIT:'Orbit',DOLLYZOOM:'Dolly zoom',PUSHIN:'Push in',PULLOUT:'Pull out',ARCLEFT:'Arc left',ARCRIGHT:'Arc right',RISE:'Rise',LOWER:'Lower',LAND:'Land'};
+const CHECK={end_pose:'in position',orbit_sweep:'full circle',visible:'visible',centred:'centred',shot_size:'right size',size_change:'size held',dolly:'zoom matches distance'};
+const icon=p=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${p?'M6 4h4v16H6zM14 4h4v16h-4z':'M7 3.5v17l14-8.5z'}"/></svg>`;
+const a=$('drone'),b=$('outside'),still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let d,len=1,playing=!still,mark,trail;
+const end=()=>d.steps.at(-1).end;
+function show(k,go){
+  d=D[k];len=end();
+  $('ask').textContent=`“${d.instruction}”`;
+  for(const[v,h]of[[a,'drone'],[b,'outside']]){v.poster=h=='drone'?`media/${d.name}.jpg`:'';v.src=`media/${d.name}_${h}.mp4`}
+  $('steps').innerHTML=d.steps.filter(s=>s.end-s.start>.3).map(s=>`<span data-s="${s.start}" data-e="${s.end}" style="width:${(s.end-s.start)/len*100}%">${NAME[s.primitive]}</span>`).join('');
+  let on=null,h='';
+  for(const s of d.steps){
+    if(s.primitive=='STARTRECORDING')on=s.start;
+    if(s.primitive=='STOPRECORDING'&&on!=null){h+=`<i style="left:${on/len*100}%;width:${(s.end-on)/len*100}%"></i>`;on=null}
+    if(s.primitive=='TAKEPHOTO')h+=`<b style="left:${s.end/len*100}%"></b>`;
+  }
+  $('rec').innerHTML=h;
+  map();details();
+  document.querySelectorAll('#pick button').forEach((e,i)=>e.setAttribute('aria-pressed',i==k));
+  if(go)playing=true;
+  state();
+}
+function map(){
+  const[x,y,w,h]=d.map.box,[px,py]=d.person.xy,R=4.1,fx=Math.cos(d.person.yaw),fy=Math.sin(d.person.yaw);
+  const lo=d.path.map(p=>[p[1],p[2]]);
+  const x0=Math.min(px-R,...lo.map(p=>p[0]-.5)),x1=Math.max(px+R,...lo.map(p=>p[0]+.5)),y0=Math.min(py-R,...lo.map(p=>p[1]-.5)),y1=Math.max(py+R,...lo.map(p=>p[1]+.5));
+  const cell=c=>[['low',-.17],['eye',0],['high',.17]].map(([l,o])=>`<circle cx="${c.xy[0]+o}" cy="${c.xy[1]}" r=".07" fill="${c[l]?'var(--ink)':'none'}" stroke="var(--ink)" stroke-width=".025"/>`).join('');
+  $('map').setAttribute('viewBox',`${x0} ${-y1} ${x1-x0} ${y1-y0}`);
+  $('map').innerHTML=`<g transform="scale(1,-1)"><path d="${d.map.path}" fill="var(--solid)"/>${d.cells.map(cell).join('')}
+   <path d="M${px+fx*.5} ${py+fy*.5}L${px-fy*.2} ${py+fx*.2}L${px+fy*.2} ${py-fx*.2}z" fill="var(--soft)"/><circle cx="${px}" cy="${py}" r=".24" fill="var(--soft)"/>
+   <polyline id="trail" fill="none" stroke="var(--hot)" stroke-width=".07" stroke-linejoin="round"/><circle id="mark" r=".2" fill="var(--hot)"/></g>`;
+  trail=$('trail');mark=$('mark');
+}
+function details(){
+  $('goals').innerHTML='<ol>'+d.goals.map(g=>`<li>${esc(g.text)}${g.words?`<br><q>${esc(g.words)}</q>`:''}</li>`).join('')+'</ol>'+d.unsupported.map(u=>`Can't do: <q>${esc(u)}</q>`).join('');
+  $('plan').innerHTML=d.steps.map(s=>NAME[s.primitive]).join(' → ')+`<br><span class="soft">Found in ${Math.max(1,Math.round(d.planning*1000))} ms</span>`;
+  const f=d.flight;
+  $('flight').innerHTML=`${f.duration_s.toFixed(0)} s in the air, ${f.path_length_m.toFixed(0)} m flown<br>At most ${(f.max_tracking_error_m*100).toFixed(0)} cm off the planned path<br>Never closer than ${(f.min_body_distance_m*100).toFixed(0)} cm to the person's body`;
+  $('checks').innerHTML='<ul>'+d.checks.map(c=>`<li>${esc(NAME[c.shot=='photo'?'TAKEPHOTO':c.shot.toUpperCase()]||c.shot)}: ${c.list.map(l=>(l.pass?'':'not ')+(CHECK[l.name]||esc(l.name.replace(/_/g,' ')))).join(', ')}</li>`).join('')+'</ul>';
+}
+function state(){
+  $('play').innerHTML=icon(playing);$('play').setAttribute('aria-label',playing?'Pause':'Play');
+  for(const v of[a,b])playing?v.play().catch(()=>{playing=false;$('play').innerHTML=icon(false)}):v.pause();
+}
+function tick(){
+  const t=a.currentTime;
+  if(b.readyState>1&&Math.abs(b.currentTime-t)>.12&&!b.seeking)b.currentTime=t;
+  $('pin').style.left=Math.min(100,t/len*100)+'%';
+  if(document.activeElement!=$('seek')||playing)$('seek').value=t/len*1000;
+  let cur=d.steps[0];for(const s of d.steps)if(t>=s.start)cur=s;
+  for(const e of $('steps').children)e.classList.toggle('now',t>=+e.dataset.s&&t<+e.dataset.e);
+  const n=`${NAME[cur.primitive]}, ${t.toFixed(0)} of ${len.toFixed(0)} s`;if($('now').textContent!=n)$('now').textContent=n;
+  let i=d.path.findIndex(p=>p[0]>t);if(i<0)i=d.path.length;
+  const pts=d.path.slice(0,Math.max(1,i));trail.setAttribute('points',pts.map(p=>p[1]+','+p[2]).join(' '));
+  const p=pts.at(-1);mark.setAttribute('cx',p[1]);mark.setAttribute('cy',p[2]);
+  requestAnimationFrame(tick);
+}
+$('pick').innerHTML=D.map(x=>`<button><img src="media/${x.name}.jpg" alt="" loading="lazy">${esc(x.instruction)}</button>`).join('');
+$('pick').addEventListener('click',e=>{const t=e.target.closest('button');if(t)show([...$('pick').children].indexOf(t),true)});
+$('play').addEventListener('click',()=>{playing=!playing;state()});
+$('seek').addEventListener('input',e=>{a.currentTime=b.currentTime=e.target.value/1000*len});
+show(0);tick();
+}
+</script>
+</body>
+</html>

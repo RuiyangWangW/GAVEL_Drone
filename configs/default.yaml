@@ -113,6 +113,10 @@ executor:
   rotor_rpm_kinematic: 6000   # rpm, propeller spin drawn in kinematic mode (not in the guide)
   motion_blur_samples: 8      # video renderer, as the HyperDrone notebook (shutter = one simulation step)
 
+drone:                        # the body drawn in the videos; the flight is the x500's whatever is drawn
+  body: assets/SILIHEART-NEX.F-20261109.obj   # a CAD model, coloured by sim/drone.py; or x500 for hyperdrone's own model
+  size: x500                  # x500: scaled until its motors are as far apart as the x500's; real: the size in the file
+
 monitor:
   max_tracking_error: 0.5     # m
   min_person_distance: 0.8    # m from the person's vertical axis
