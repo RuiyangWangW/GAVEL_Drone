@@ -50,7 +50,7 @@ def default_run_id(instruction: str, scene: str, placement: str, seed: int) -> s
     return f"{time.strftime('%Y%m%d-%H%M%S')}_{scene}_{placement}_s{seed}_{slug}"
 
 
-def make_llm(cfg: dict, log_path) -> LLM:
+def make_llm(cfg: dict, log_path=None) -> LLM:
     return LLM(log_path, temperature=cfg["llm"]["temperature"], max_tokens=cfg["llm"]["max_tokens"])
 
 
@@ -131,7 +131,7 @@ def main():
     cfg = load_config(args.config)
     started = ensure_server()
     try:
-        r = run(args.instruction, args.scene, args.placement, args.seed, make_llm(cfg, None), cfg, args.activity,
+        r = run(args.instruction, args.scene, args.placement, args.seed, make_llm(cfg), cfg, args.activity,
                 args.mode, args.save_video, args.run_id)
     finally:
         if started:

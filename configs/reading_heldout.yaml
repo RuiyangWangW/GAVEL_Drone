@@ -1,0 +1,2 @@
+# The held-out instructions, for python -m camdrone.eval --reading-only.
+instructions: [configs/heldout_instructions.yaml]

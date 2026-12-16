@@ -54,11 +54,11 @@ def stop_server() -> None:
 
 
 class LLM:
-    def __init__(self, log_path, temperature: float = 0.0, max_tokens: int = 2048):
+    def __init__(self, log_path=None, temperature: float = 0.0, max_tokens: int = 2048):
         import openai
         self.base_url, self.model = endpoint()
         self.client = openai.OpenAI(base_url=self.base_url, api_key="EMPTY", timeout=600.0, max_retries=1)
-        self.log_path = Path(log_path)
+        self.log_path = Path(log_path) if log_path else None   # run() sets one per run
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.calls = 0

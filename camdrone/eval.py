@@ -116,7 +116,7 @@ def fly(test: dict, name: str, cfg: dict, shard: str):
     todo = cases(test)
     worlds = list(dict.fromkeys(c["world"] for c in todo))
     mine = set(worlds[k::n])
-    llm = make_llm(cfg, None)
+    llm = make_llm(cfg)
     no_world: dict = {}
     for c in todo:
         key = case_key(c)

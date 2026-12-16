@@ -51,7 +51,7 @@ def main():
     demos = spec["demos"]
     OUT.mkdir(parents=True, exist_ok=True)
     started = ensure_server()
-    llm = make_llm(cfg, None)
+    llm = make_llm(cfg)
     try:
         for n, d in enumerate(demos, 1):
             if args.only and d["name"] not in args.only:
