@@ -49,10 +49,11 @@ video,.views img{display:block;width:100%;aspect-ratio:16/9;background:#000;obje
 .key{font-size:14px;color:var(--soft);display:flex;flex-wrap:wrap;gap:4px 20px;margin-top:2px}
 .key span{display:inline-flex;align-items:center;gap:7px}
 .key i{width:22px;height:8px;background:var(--ink)}.key b{width:10px;height:10px;border-radius:50%;background:var(--ink)}
-#pick{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x proximity;padding:20px 3px 14px;margin-top:10px}
+#pick{display:flex;align-items:flex-start;gap:10px;overflow-x:auto;scroll-snap-type:x proximity;padding:20px 3px 14px;margin-top:10px}
 #pick button{flex:0 0 212px;scroll-snap-align:start;text-align:start;background:none;border:0;padding:0;font-size:14px;line-height:1.35;color:var(--soft)}
 #pick img{width:100%;aspect-ratio:16/9;object-fit:cover;display:block;margin-bottom:8px;border-bottom:4px solid transparent}
 #pick [aria-pressed=true]{color:var(--ink)}#pick [aria-pressed=true] img{border-color:var(--hot)}
+.note{font-size:14px;color:var(--soft);margin:0;padding-bottom:30px;max-width:90ch}
 .dark{background:light-dark(#0c0d0e,#0c0d0e);color:#f0f1f2;--ink:#f0f1f2;--soft:#a3a8af;--line:#3d4147;--panel:#1a1c1f;--solid:#33373d;--hottext:#ff7a3d;--bg:#0c0d0e}
 .flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;margin-top:30px;border-top:2px solid var(--ink)}
 .flow>div{padding:16px 20px 0 0;border-left:1px solid var(--line);padding-left:16px}
@@ -62,13 +63,15 @@ video,.views img{display:block;width:100%;aspect-ratio:16/9;background:#000;obje
 .real ol,.real ul{margin:0;padding-left:20px}
 .real q{color:var(--soft);quotes:"“" "”"}
 .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:28px 56px}
-.fig{display:grid;gap:16px}
-.bar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;font-size:15px}
-.bar strong{font-size:28px;font-weight:500;line-height:1;letter-spacing:-.02em}
-.bar span{align-self:end}
-.bar div{grid-column:1/-1;height:14px;background:var(--solid)}
-.bar div i{display:block;height:100%;background:var(--ink)}
-.bar.best div i{background:var(--hot)}
+.sum{margin:0 0 12px;font-size:18px}.sum strong{font-size:clamp(44px,6vw,72px);font-weight:500;line-height:.9;letter-spacing:-.03em;margin-right:8px}
+.split{display:flex;gap:2px;height:14px}
+.split i{display:block;min-width:2px}
+.k1{background:var(--ink)}.k2{background:light-dark(#5d6167,#a3a8af)}.k3{background:light-dark(#a4a8ae,#5b6067)}.k4{background:var(--hot)}
+.parts{margin:16px 0 0;display:grid;gap:0}
+.parts>div{display:grid;grid-template-columns:12px 3.2ch minmax(0,1fr);gap:2px 12px;padding:10px 0;border-top:1px solid var(--line)}
+.parts i{width:12px;height:12px;margin-top:6px}
+.parts b{font-weight:500;text-align:right;font-variant-numeric:tabular-nums}
+.parts dt{font-weight:500}.parts dd{grid-column:3;margin:0;font-size:15px;color:var(--soft)}
 .craft{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:28px 48px;align-items:center}
 .craft img{width:100%;display:block}
 .limits{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px 40px;margin-top:22px}
@@ -99,6 +102,7 @@ footer p{max-width:90ch}
   </div>
   <div class="key"><span id="now" style="color:var(--ink);font-weight:600"></span><span><i></i>recording</span><span><b></b>photo</span><span>Map: each camera position has three dots, for low, eye level and high. Hollow dots are blocked. The tint around the person is the reach of their movements.</span></div>
   <div id="pick" role="group" aria-label="Demo flights"></div>
+  <p class="note">One flight for each of ten activities, picked by a fixed rule from the test runs that were filmed as asked. The person performs that activity whatever the sentence says about them, so nobody is juggling.</p>
 </div></header>
 
 <section class="band dark" id="how"><div class="in">
@@ -112,13 +116,30 @@ footer p{max-width:90ch}
   </div>
 </div></section>
 
-<section class="band" id="results"><div class="in" id="res"></div></section>
+<section class="band" id="results"><div class="in two">
+  <div>
+    <h2>Tested where it was never tuned</h2>
+    <p>240 requests with 60 different wordings, in 11 homes. None of the homes or wordings were used while building it, and the person was at random spots. The answers are compared with ground truth that the drone never sees.</p>
+    <p class="soft">Most refusals are about space. At a random spot in a furnished home, only about 11 of the 36 views are free for a drone this size. One that needs 20 cm of clearance instead of 45 could film 47% of these requests instead of 28%.</p>
+    <p class="soft">In the 7 homes and 12 plain wordings used during development, with the person in an open spot, it was right in 742 of 744 runs.</p>
+  </div>
+  <div>
+    <p class="sum"><strong>94.6%</strong> right answers</p>
+    <div class="split" aria-hidden="true"><i class="k1" style="flex:41"></i><i class="k2" style="flex:25"></i><i class="k3" style="flex:161"></i><i class="k4" style="flex:13"></i></div>
+    <dl class="parts">
+    <div><i class="k1"></i><b>41</b><dt>Filmed as asked</dt><dd>Every shot was filmed in order and passed its checks.</dd></div>
+    <div><i class="k2"></i><b>25</b><dt>Part of it is beyond the drone</dt><dd>It said which part and filmed the rest, if there was any.</dd></div>
+    <div><i class="k3"></i><b>161</b><dt>Blocked in this room</dt><dd>Walls or furniture are in the way. It said which view is blocked and named the closest one that works.</dd></div>
+    <div><i class="k4"></i><b>13</b><dt>Wrong</dt><dd>Twelve requests were misread. One failed a check, though its footage looks right.</dd></div>
+    </dl>
+  </div>
+</div></section>
 
 <section class="band" style="background:var(--panel)" id="drone-model"><div class="in craft">
   <img src="drone.webp" alt="The drone: a flat rounded shell with four ducted propellers and a camera window at the front">
   <div><h2>The drone</h2>
   <p>A small ducted drone: four guarded propellers, a camera behind the front window and two sensors facing down.</p>
-  <p class="soft" id="craftnote"></p></div>
+  <p class="soft">The model is a CAD file without colours, so the colours are our choice. In the videos it is drawn about six times its real size, because at 12 cm it is a speck in the room. It flies with the dynamics of the x500, a research quadrotor of the size you see.</p></div>
 </div></section>
 
 <section class="band"><div class="in">
@@ -166,7 +187,7 @@ const fit=()=>{for(const e of $('steps').children){e.classList.remove('tight');e
 const fitter=new ResizeObserver(fit);fitter.observe($('steps'));document.fonts?.ready.then(fit);
 const SAY={close:'close-up',medium:'waist up',far:'full body',front:'from the front',left:'from the left',right:'from the right',back:'from behind',low:'low',eye:'eye level',high:'from above'};
 const say=v=>Object.values(v||{}).map(x=>[].concat(x).map(y=>SAY[y]).join(' or ')).join(', ');
-const shot=g=>{const n=NAME[g.shot=='photo'?'TAKEPHOTO':g.shot.toUpperCase()],a=say(g.start),b=say(g.view);return n+(a?`, starting ${a}`:'')+(b?(a?`, ending ${b}`:`, ${b}`):'')};
+const shot=g=>{const n=NAME[g.shot=='photo'?'TAKEPHOTO':g.shot.toUpperCase()],at=v=>say(v).replace(/from the /g,'at the ').replace('from behind','behind'),a=at(g.start),b=a?at(g.view):say(g.view);return n+(a?`, starting ${a}`:'')+(b?(a?`, ending ${b}`:`, ${b}`):'')};
 function map(){
   const[x,y,w,h]=d.map.box,[px,py]=d.person.xy,R=4.1,fx=Math.cos(d.person.yaw),fy=Math.sin(d.person.yaw);
   const lo=d.path.map(p=>[p[1],p[2]]);

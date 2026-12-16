@@ -12,7 +12,6 @@ import shutil
 import subprocess
 from pathlib import Path
 
-import imageio.v2 as imageio
 import numpy as np
 
 from camdrone.world import World
@@ -58,8 +57,6 @@ def demo(folder: Path, out: Path) -> dict:
     for half, left in (("outside", 0), ("drone", 960)):
         if not (media / f"{name}_{half}.mp4").exists():
             video(folder / "demo.mp4", media / f"{name}_{half}.mp4", left)
-    for photo in folder.glob("photo_*.png"):
-        imageio.imwrite(media / f"{name}_{photo.stem}.jpg", imageio.imread(photo), quality=85)
     shot = next(c for c in r["checks"])
     step = next(s for s in track["steps"] if s["index"] == shot["index"])
     at = (step["start"] + step["end"]) / 2 if shot["primitive"] != "TAKEPHOTO" else step["end"] - 0.2
@@ -78,7 +75,7 @@ def demo(folder: Path, out: Path) -> dict:
             "map": furniture(Path(r["world"]), p.position), "cells": list(cells.values()),
             "checks": [{"shot": c["shot"], "view": c["view_end"], "pass": c["pass"],
                         "list": [{"name": k, "pass": v["pass"]} for k, v in c["checks"].items()]} for c in r["checks"]],
-            "flight": r["flight"], "photos": len(list(folder.glob("photo_*.png")))}
+            "flight": r["flight"]}
 
 
 def main():
@@ -88,7 +85,7 @@ def main():
     args = ap.parse_args()
     out = Path(args.out)
     (out / "media").mkdir(parents=True, exist_ok=True)
-    folders = sorted(f for f in Path(args.demos).iterdir() if (f / "track.json").exists())
+    folders = sorted((f for f in Path(args.demos).iterdir() if (f / "track.json").exists()), reverse=True)
     demos = [demo(f, out) for f in folders]
     (out / "data.js").write_text(f"window.DEMOS={json.dumps(demos, separators=(',', ':'))};\n")
     for f in ("index.html", "drone.webp"):
